@@ -46,3 +46,6 @@ scripts/
 
 # Local development launcher
 launch-dev.ps1
+
+#test roms
+/ROMS

@@ -433,6 +433,11 @@ class ForkProject:
             return self.platform
         if value := (self.manifest or {}).get("platform"):
             return value
+        if (self.root / "configure.py").is_file():
+            from ..consoles.gc_wii import scratch as gc_wii
+
+            if value := gc_wii.project_platform(self.root):  # a dtk-template project: its game ID or linker
+                return value
         path = self._splat_yaml()
         if path is None:
             return ""

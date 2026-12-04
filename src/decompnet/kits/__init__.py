@@ -85,6 +85,11 @@ class Kit:
         """The compilers the copy has (none: a kit of libraries and headers only)."""
         return []
 
+    def libraries(self, folder: Path) -> list[Path]:
+        """The archives (or objects) of the copy's libraries, for a console that finds their code in a game (the
+        GameCube/Wii SDK: consoles/gc_wii/sdklib.py); none for a kit that's only a compiler."""
+        return []
+
     def verify(self, folder: Path) -> str:
         """Whether the copy's files are ones decompdecomp knows, as a sentence for Setup."""
         found = next((f for rel in self.known_files if (f := find(folder, rel)) is not None), None)
@@ -177,12 +182,13 @@ def own_compiler(cid: str) -> OwnCompiler | None:
 
 
 def _registry() -> list[Kit]:
+    from .gcsdk import GCSDK
     from .owncompiler import OWN_COMPILERS
     from .ps3sdk import PS3SDK
     from .visualcpp import VISUALCPP
     from .xdk import XDK
 
-    return [XDK, VISUALCPP, PS3SDK, *OWN_COMPILERS]
+    return [XDK, GCSDK, VISUALCPP, PS3SDK, *OWN_COMPILERS]
 
 
 KITS: list[Kit] = _registry()

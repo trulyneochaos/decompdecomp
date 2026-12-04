@@ -40,7 +40,7 @@ from ... import toolchains
 from ...forks import dtksplits
 from ...forks.project import ForkError, ForkProject
 from ...limits import capped
-from . import GAMECUBE, WII
+from . import GAMECUBE, WII, sdklib
 
 GC_DEFAULT, WII_DEFAULT = GAMECUBE.usual, WII.usual
 REL_EMPTY = "REL/empty.c"
@@ -698,6 +698,58 @@ def _overlap_hint(root: Path, game_id: str, log_tail: str, dol: bytes | None = N
 _MISSING_FUNCTION = re.compile(r"Failed to find function symbol @ (\d+):0x([0-9A-Fa-f]{8})")
 
 
+def game_dol(root: Path, version: str) -> bytes | None:
+    """The game's program (a DOL) a project keeps: its manifest's game path, or where an import puts one. A project
+    made from a disc keeps the disc, not its DOL: that is extracted once, into the app's state folder, because
+    reading a compressed disc for it is slow."""
+    cached = root / ".decomp-wtf" / f"main-{version}.dol"
+    for path in (cached, root / "orig" / version / "sys" / "main.dol", root / "orig" / version / "main.dol"):
+        if path.is_file():
+            return path.read_bytes()
+    try:
+        manifest = json.loads((root / ".decomp.wtf.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        manifest = {}
+    rel = (manifest.get("game") or {}).get("path")
+    path = root / rel if rel else None
+    if path is None or not path.is_file():
+        return None
+    try:
+        if path.stat().st_size < DOL_WHOLE_BYTES and is_dol(path.read_bytes()):
+            return path.read_bytes()
+        dol = game_info(path)["dol"]  # (a disc: dtk reads its sys/main.dol)
+    except (ForkError, OSError):
+        return None
+    cached.parent.mkdir(parents=True, exist_ok=True)
+    cached.write_bytes(dol)
+    return dol
+
+
+def project_platform(root: Path) -> str:
+    """The console a dtk-template project is for: "gc" or "wii", from its game's ID or the CodeWarrior version its
+    configure.py builds with (a Wii project may use a GC linker, as Twilight Princess does, so the ID comes first);
+    "" when it says neither."""
+    try:
+        text = _read(root / "configure.py")
+    except OSError:
+        text = ""
+    m = re.search(r'VERSIONS\s*=\s*\[\s*"([A-Za-z0-9]{4,6})"', text)
+    gid = m.group(1) if m else next(iter(sorted(p.parent.name for p in (root / "config").glob("*/config.yml"))), "")
+    if gid and gid != "GAMEID":  # (the template's placeholder says nothing)
+        if gid[:1] == "R":
+            return "wii"
+        if gid[:1] == "G":
+            return "gc"
+    for pattern in (r'config\.linker_version\s*=\s*"([^"]+)"', r'"mw_version"\s*:\s*"([^"]+)"'):
+        found = re.search(pattern, text)
+        if found:
+            if found.group(1).startswith("Wii/"):
+                return "wii"
+            if found.group(1).startswith("GC/"):
+                return "gc"
+    return "gc" if gid[:1] == "D" else ""
+
+
 def _dol_read(dol: bytes, address: int, size: int) -> bytes:
     """`size` bytes of the program at `address` (empty when no section of the file holds them)."""
     for offset, start, length in zip(*_dol_tables(dol)):
@@ -919,6 +971,16 @@ write_asm: true
     if diff:  # decompiling works per function; the whole game doesn't rebuild into its bytes yet (link order...)
         log(f"note: {len(diff)} of the game's files don't rebuild byte for byte yet ({', '.join(diff[:5])}"
             f"{', ...' if len(diff) > 5 else ''}). Decompiling works anyway: every function is compared with your copy's.")
+
+    # the SDK's library code is not the game's: set it aside before any C exists for it, so it can be named after the
+    # library (an SDK that isn't set up, or a copy that doesn't match, leaves every function as the game's)
+    try:
+        said = sdklib.apply(root, gid, info["dol"], sdklib.sdk_libraries(), rename=True, log=log)
+    except (OSError, ValueError) as e:  # the SDK is a help: its libraries never fail an import
+        log(f"the SDK's libraries couldn't be matched, so its code stays the game's: {e}")
+    else:
+        if said:
+            log(said)
 
     units = _code_units(root, gid)
     sources = []

@@ -27,7 +27,7 @@ from contextlib import ExitStack, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from .. import arch, classes, coffobj, consoles, similarity, structs, toolchains
+from .. import arch, classes, coffobj, consoles, seeds, similarity, structs, toolchains
 from ..forks import (
     convention,
     csource,
@@ -320,12 +320,20 @@ def ltcg_unresolved(base: Path) -> list[str]:
         return []
 
 
-def _set_aside(fp: ForkProject) -> dict[str, str]:
+def _set_aside(fp: ForkProject, version: str | None = None) -> dict[str, str]:
     """Symbol -> why it's set aside, for functions a project says aren't the game's own (library code, middleware,
-    an SDK, the C runtime): config/<version>/set_aside.json, or the file the manifest names (`set_aside`)."""
+    an SDK, the C runtime): config/<version>/set_aside.json, or the file the manifest names (`set_aside`). A public
+    decomp has no manifest to name its version: its project's is `version` (or the one config folder it has)."""
     manifest = fp.manifest or {}
-    rel = manifest.get("set_aside") or (f"config/{manifest['version']}/set_aside.json" if manifest.get("version") and (
-        fp.root / "config" / str(manifest["version"]) / "set_aside.json").is_file() else None)
+    version = version or manifest.get("version")
+    if not version:
+        versions = fp.versions()
+        version = versions[0] if len(versions) == 1 else None
+    if not version:  # a project whose config folder has no config.yml of its own
+        found = sorted((fp.root / "config").glob("*/set_aside.json"))
+        version = found[0].parent.name if len(found) == 1 else None
+    rel = manifest.get("set_aside") or (f"config/{version}/set_aside.json" if version and (
+        fp.root / "config" / str(version) / "set_aside.json").is_file() else None)
     if not rel:
         return {}
     try:
@@ -718,7 +726,14 @@ class ForkEngine:
         if not self.is_fork(proj):
             raise NetworkError(f"{slug} isn't a fork")
         cfg = json.loads(proj["config"])
-        return proj, ForkProject(Path(proj["root"]), cfg.get("platform") or ""), cfg
+        fp = ForkProject(Path(proj["root"]), cfg.get("platform") or "")
+        if not cfg.get("platform"):
+            # a public decomp's console from its own layout (a dtk project's game ID or linker: GameCube or Wii),
+            # kept, so its console's parts (drafts, padding, assembly rules, SDK code) work on it from now on
+            if detected := fp.detect_platform():
+                cfg["platform"] = fp.platform = detected
+                self._save_cfg(proj, cfg)
+        return proj, fp, cfg
 
     def _save_cfg(self, proj, cfg: dict) -> None:
         with self.net.store.tx() as db:
@@ -789,6 +804,7 @@ class ForkEngine:
         fp = ForkProject(dest)
         fp.git("checkout", "-q", "-b", "decomp-wtf")
         kind = fp.kind()
+        platform = platform or fp.detect_platform()  # a dtk project says GameCube or Wii (its game ID or linker)
         versions = fp.versions()
         version = version if version in versions else (versions[0] if versions else version)
         cfg = {"kind": "fork", "repo_url": url, "platform": platform, "version": version, "fork_kind": kind,
@@ -1141,7 +1157,7 @@ class ForkEngine:
         data = {n: _data_symbols(u.target) for n, u in units.items()}
         rows = [(u["name"], f) for u in rep.get("units", []) for f in u.get("functions", [])
                 if f["name"] not in data.get(u["name"], ())]
-        listed = _set_aside(fp)
+        listed = _set_aside(fp, (fp.manifest or {}).get("version") or cfg.get("version"))
         aside = listed if fp.scope == GAME else {}  # the whole program: set-aside code is worked on and counted
         console, version = consoles.get(cfg.get("platform")), (fp.manifest or {}).get("version") or cfg.get("version")
         # real names a report doesn't give (a PC game's stay _func_0041B470@8): how the source spells them
@@ -3597,13 +3613,15 @@ class ForkEngine:
     # ------------------------------------------------------------------ autopilot
 
     def autopilot_prepare(self, slug: str) -> list[int]:
-        """The open functions autopilot tries in a game started from scratch, smallest first. Raises NetworkError
-        when it can't run here. A console with drafts of its own (Console.own_drafts: PC) needs no m2c: its exact
-        drafts come from the code, its others from Ghidra when it's installed."""
+        """The open functions autopilot tries, smallest first: a game started from scratch, or a dtk-template public
+        decomp (its build keeps the assembly m2c reads). Raises NetworkError when it can't run here. A console with
+        drafts of its own (Console.own_drafts: PC) needs no m2c: its exact drafts come from the code, its others from
+        Ghidra when it's installed."""
         proj, fp, cfg = self.get(slug)
-        if cfg.get("origin") != "scratch":
-            raise NetworkError("autopilot works on games started from scratch: a public decomp's headers don't have "
-                               "what machine drafts need, and its easy functions are done already")
+        if cfg.get("origin") != "scratch" and cfg.get("fork_kind") != "dtk":
+            raise NetworkError("autopilot works on games started from scratch, and on a dtk-template public decomp "
+                               "(its build keeps the assembly m2c reads): this project's headers don't have what "
+                               "machine drafts need, and its easy functions are done already")
         if not cfg.get("ready"):
             raise NetworkError("finish setting the project up first")
         console = consoles.get(cfg.get("platform"))
@@ -3697,7 +3715,10 @@ class ForkEngine:
             current = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
         except OSError:
             current = ""
-        yield "", "/* machine draft (m2c), tried by autopilot */\n" + drafts.self_contained(text, span, current)
+        # the macros m2c's compilable drafts use, where a project (a public decomp, with no common.h of its own)
+        # doesn't already define them; the guard leaves a project's own alone
+        yield seeds.M2C_MACROS, "/* machine draft (m2c), tried by autopilot */\n" + drafts.self_contained(
+            text, span, current)
 
     def autopilot_one(self, agent: Agent, proj, fid: int) -> str:
         """match | near | far | fail | skip, for one function's drafts, each built and diffed like an agent's, until

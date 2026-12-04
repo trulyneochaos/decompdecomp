@@ -26,7 +26,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Start from your own copy | ✓ | ✓ | ✓ | ✓ decrypted EBOOT.ELF | ✓ decrypted ELF | ✓ unencrypted or decrypted program and modules (ISO, CSO, CHD) | ✓ ROM | ✓ | ✓ | ✓ default.xbe, .xiso or Redump .iso | ✓ | fork by address |
 | Judge | link · compare | link · compare | link · compare | link · compare | objdiff | link · compare | link · compare | objdiff | objdiff | objdiff | objdiff | objdiff |
 | Machine drafts (m2c, Ghidra for x86) | ✓ | ✓ | ✓ | — | ✓ Ghidra | ✓ | ✓ (m2c `gba-gcc-c`) | ✓ | ✓ Ghidra | ✓ Ghidra | — (no assembly to read) | by architecture |
-| Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | twins only (no drafts yet) | — |
+| Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | twins only (no drafts yet) | ✓ dtk-template (m2c drafts) |
 | Drafts follow the header, made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | — | ✓ Ghidra's | ✓ Ghidra's | — | — |
 | C++ methods drafted as `Class::method` | — | — | ✓ | — | — | ✓ | — | — | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — | — |
 | Twins: free matches from identical code | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (ran; no pairs in demo) | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -36,7 +36,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Pieces of functions joined to their function | — | — | — | — | — | — | — | — | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
 | Agents' verdict "no C makes this" (3 agents of 2 models: set aside, red in the map) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | partly: code no C makes set aside; no new analysis yet | ✓ | ✓ | ✓ | ✓ |
-| Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | — | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
+| Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | ✓ SDK library code from your SDK or another decomp, named; — kernel | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | — | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | — | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
@@ -127,6 +127,20 @@ Where to start on a gap:
   of the project.
 
 ## Recently done
+
+- **GameCube/Wii: the SDK's library code set aside and named.** A game links Nintendo's SDK, CodeWarrior's runtime
+  and middleware (JSystem, nw4r), and their functions sat in the project as the game's own. A project's configure.py
+  can now mark its SDK libraries (`progress_category: "sdk"`, as public decomps do), and the user's own SDK (Setup,
+  Compilers & tools, a kit nothing downloads) has the archives the game was built with: each of their functions is
+  matched against the game's code with the fields its relocations fill in ignored, then set aside (out of progress
+  and agents' way) and named in symbols.txt before any C defines the old name. The other GameCube and Wii decomps on
+  the computer are used too: their built target objects are the games' exact code with their symbols.txt names, and
+  where a checkout has no game of its own its decompiled SDK sources are compiled with this project's compiler
+  command. A dtk-template public decomp also gets its console from its game ID or linker, so the processor's rules,
+  m2c drafts and Autopilot work on it; Autopilot's drafts carry the m2c macros they need. Checked on the demo's zlib
+  objects standing in for an SDK archive, on a Wii public decomp's configure.py (its Runtime library: 2 functions),
+  and on Super Mario Galaxy's split target objects against Little King's Story: 3,632 of its functions matched, 3,011
+  of them named (JSystem, AudioLib, nw4r, RVL, Runtime). No real SDK copy was on the machine this was written on.
 
 - **decompdecomp on a server: `decomp serve` and its TUI.** A machine with no desktop runs the whole app (the
   server, the agents, the autopilot, updates) with no window and no tray icon, in the foreground of a terminal
@@ -689,11 +703,14 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   joined (`rom/split.join_saved_functions`). Add `Arch.piece` for MIPS and PowerPC, then a ROM project join that
   keeps the split's layout and rebuilds; GameCube/Wii join in `consoles/gc_wii/scratch.py` as DS's does.
 
-- **Kernel and SDK library code set aside and named (N64, GameCube, Wii, DS)** (`Console.sets_aside`,
-  `consoles/*/scratch.py`, `arch/arm.py`). PC and Xbox set aside the code their compiler and libraries generate; these
-  consoles count their SDK's linked-in library code as the game's, and DS's BIOS calls are set aside as assembly
-  without their names. Start with known-library signatures or a hash list (`Console.library_candidate`, `kits/` for
-  SDKs) and name the DS `svc` numbers as PS2's syscalls are (`consoles/ps2/syscalls.py`).
+- **Kernel and SDK library code set aside and named (N64, DS)** (`Console.sets_aside`, `consoles/*/scratch.py`,
+  `arch/arm.py`). PC and Xbox set aside the code their compiler and libraries generate; N64 and DS count their SDK's
+  linked-in library code as the game's, and DS's BIOS calls are set aside as assembly without their names.
+  GameCube and Wii now do it (Recently done, "the SDK's library code set aside and named"): their project's own
+  configure.py marks SDK libraries, the user's SDK's libraries find the rest, and the other GameCube and Wii decomps
+  on the computer lend their built target objects or their decompiled SDK sources. N64 and DS still need the same
+  (known-library signatures or a hash list, `Console.library_candidate`, `kits/` for SDKs), and DS's `svc` numbers
+  named as PS2's syscalls are (`consoles/ps2/syscalls.py`).
 
 - **The game's own debug symbols on N64, PS1, GameCube, Wii and DS** (`Console.debug_info`/`debug_of`,
   `consoles/ps2/debuginfo.py`, `consoles/pc/debuginfo.py`). PS2 reads STABS/DWARF 1 and PC its PDB, map and COFF
