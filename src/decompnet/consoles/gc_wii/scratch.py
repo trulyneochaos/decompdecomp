@@ -228,13 +228,24 @@ def is_compressed_rel(data: bytes) -> bool:
     return b"SaCompGC" in data[:REL_HEADER_BYTES] or b"SACompGC" in data[:REL_HEADER_BYTES]
 
 
+NLZSS = ":nlzss"  # dtk's VFS suffix that unpacks Nintendo's LZ: New Super Mario Bros. Wii keeps its modules so
+
+
+def _module_file(path: str) -> str:
+    """A module's file name, as dtk copies it out: its last path part, without the VFS's unpacking suffix."""
+    return path.removesuffix(NLZSS).replace(":", "/").rsplit("/", 1)[-1]
+
+
 def disc_modules(disc: Path, packed: list[str] | None = None) -> list[tuple[str, str, str, int]]:
     """The REL modules on a disc: (name, path in the disc, sha1, module id), in the disc's order. Modules can also
     be packed in an archive (Twilight Princess keeps 134 of its 250 in files/RELS.arc): dtk reads those by the
-    path "files/RELS.arc:mmem/d_a_bg.rel". Archives are looked into when their name says they hold RELs.
+    path "files/RELS.arc:mmem/d_a_bg.rel". Archives are looked into when their name says they hold RELs. A module
+    compressed with Nintendo's LZ (a Wii game's files/rels/d_profileNP.rel.LZ) is read unpacked, through dtk's
+    ":nlzss" suffix: its sha1 is the unpacked module's, which the build makes.
     `packed`: gets the paths of modules compressed in a way decompdecomp can't read (see is_compressed_rel)."""
     files = vfs_list(disc)
     rels = [f for f in files if f.lower().endswith(".rel")]
+    rels += [f + NLZSS for f in files if f.lower().endswith(".rel.lz")]
     for arc in (f for f in files if re.search(r"rel", Path(f).name, re.I) and Path(f).suffix.lower() in (".arc", ".szs", ".carc")):
         try:
             rels += [f"{arc}:{inner}" for inner in vfs_list(Path(f"{disc}:{arc}")) if inner.lower().endswith(".rel")]
@@ -243,19 +254,20 @@ def disc_modules(disc: Path, packed: list[str] | None = None) -> list[tuple[str,
     if not rels:
         return []
     out, names = [], set()
-    unique = len({Path(r).name for r in rels}) == len(rels)
+    unique = len({_module_file(r) for r in rels}) == len(rels)
     with tempfile.TemporaryDirectory(prefix="decompwtf-rels-") as tmp:
         if unique:  # all at once; else one folder each (two modules may share a file name in different folders)
             vfs_copy(disc, rels, Path(tmp) / "all")
         for i, rel in enumerate(rels):
             if not unique:
                 vfs_copy(disc, [rel], Path(tmp) / str(i))
-            data = (Path(tmp) / ("all" if unique else str(i)) / Path(rel).name).read_bytes()
+            data = (Path(tmp) / ("all" if unique else str(i)) / _module_file(rel)).read_bytes()
             if not is_rel(data):
                 if packed is not None and is_compressed_rel(data):
                     packed.append(rel)
                 continue
-            name = re.sub(r"[^A-Za-z0-9_]", "_", Path(rel).stem) or f"module{i}"
+            stem = re.sub(r"\.rel(\.lz)?$", "", _module_file(rel), flags=re.I)
+            name = re.sub(r"[^A-Za-z0-9_]", "_", stem) or f"module{i}"
             while name in names:
                 name += "_"
             names.add(name)
@@ -625,8 +637,8 @@ def _failing_object(root: Path, game_id: str, log_tail: str) -> tuple[Path, Path
     except OSError:
         text = ""
 
-    def base(path: str) -> str:
-        return re.split(r"[/\\:]", path)[-1]
+    def base(path: str) -> str:  # (a compressed module's config path ends in dtk's :nlzss: its file is before it)
+        return re.split(r"[/\\:]", path.removesuffix(NLZSS))[-1]
     named = base(m.group(1))
     top = re.search(r"^object: (\S+)", text, re.M)
     if m.group(3) is None and base(top.group(1) if top else "sys/main.dol") == named:
@@ -846,7 +858,8 @@ def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
         return None
     cfg = root / "config" / game_id / "config.yml"
     text = cfg.read_text(encoding="utf-8")
-    blocks = {b.group(1): b for b in re.finditer(r"^- object: [^\n]*/(\w+)\.rel\n(?:  [^\n]*\n)*", text, re.M)}
+    blocks = {b.group(1): b for b in re.finditer(r"^- object: [^\n]*/(\w+)\.rel(?:\.lz:nlzss)?\n(?:  [^\n]*\n)*", text,
+                                                 re.M | re.I)}  # (a compressed one too: disc_modules)
     if m.group(1) not in blocks:
         return None
     names = [m.group(1)]

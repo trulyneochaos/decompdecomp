@@ -400,7 +400,9 @@ def _module_project(tmp_path, *modules: str):
     config = _overlap_project(tmp_path, "")
     blocks = ""
     for i, path in enumerate(modules):
-        name = Path(path).stem + (str(i) if i else "")
+        from decompnet.consoles.gc_wii.scratch import _module_file
+
+        name = _module_file(path).split(".")[0] + (str(i) if i else "")
         (config / "rels" / name).mkdir(parents=True)
         (config / "rels" / name / "splits.txt").write_text(
             "Sections:\n\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n", encoding="utf-8")
@@ -538,3 +540,50 @@ def test_a_modules_unnamed_section_is_named_by_its_index(tmp_path):
                             "\t.rodata     type:rodata align:8\n\t.section5   type:data align:8\n\t.section4   type:data align:8\n")
     assert _standard_module_sections(tmp_path, "GABC01") == ["gapDll .data", "nisDll .rodata"]
     assert "\t.rodata     type:rodata align:8\n\t.rodata     type:rodata align:8\n\t.data" in path.read_text(encoding="utf-8")
+
+def _rel_head(module_id: int) -> bytes:
+    """The first bytes of a REL module (version 3, two sections), enough for is_rel."""
+    head = bytearray(0x60)
+    struct.pack_into(">IIIII", head, 0, module_id, 0, 0, 2, 0x40)
+    struct.pack_into(">I", head, 0x1C, 3)
+    return bytes(head)
+
+
+def test_a_discs_compressed_modules_are_read_unpacked(tmp_path, monkeypatch):
+    """A Wii game keeps its modules compressed with Nintendo's LZ (files/rels/d_profileNP.rel.LZ): the import reads
+    them through dtk's :nlzss, which unpacks them (copied out under their file's name), names them without .rel.LZ,
+    and keeps the unpacked module's sha1, which the build makes."""
+    import hashlib
+
+    from decompnet.consoles.gc_wii import scratch
+
+    files = ["sys/main.dol", "files/rels/d_profileNP.rel.LZ", "files/rels/d_basesNP.rel.LZ", "files/Message/a.arc"]
+    copied = []
+
+    def copy(disc, inner, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        for k, path in enumerate(inner):
+            copied.append(path)
+            (dest / scratch._module_file(path)).write_bytes(_rel_head(k + 1))
+    monkeypatch.setattr(scratch, "vfs_list", lambda disc: files)
+    monkeypatch.setattr(scratch, "vfs_copy", copy)
+    found = scratch.disc_modules(tmp_path / "game.rvz")
+    assert copied == ["files/rels/d_profileNP.rel.LZ:nlzss", "files/rels/d_basesNP.rel.LZ:nlzss"]
+    assert [(name, path, module) for name, path, _, module in found] == [
+        ("d_profileNP", "files/rels/d_profileNP.rel.LZ:nlzss", 1), ("d_basesNP", "files/rels/d_basesNP.rel.LZ:nlzss", 2)]
+    assert found[0][2] == hashlib.sha1(_rel_head(1)).hexdigest()
+
+
+def test_a_compressed_modules_errors_are_its_own(tmp_path):
+    """dtk names a compressed module by its file (d_profileNP.rel.LZ): an overlap goes in its own symbols.txt, and a
+    module dtk can't analyse is left out by its config block."""
+    from decompnet.consoles.gc_wii.scratch import _drop_module, _overlap_hint
+
+    config = _module_project(tmp_path, "files/rels/d_profileNP.rel.LZ:nlzss")
+    root = config.parent.parent
+    tail = "Failed: While loading object 'd_profileNP.rel.LZ'\n\nCaused by:\n" + MODULE_OVERLAP
+    assert _overlap_hint(root, "GABC01", tail) == "0x00000100"
+    assert (config / "rels" / "d_profileNP" / "symbols.txt").is_file()
+    tail = "Failed: While processing object 'd_profileNP.rel.LZ' (module d_profileNP ID 1)\n\nCaused by:\n    oops\n"
+    assert _drop_module(root, "GABC01", tail) == ["d_profileNP"]
+    assert "# - object: files/rels/d_profileNP.rel.LZ:nlzss" in (config / "config.yml").read_text(encoding="utf-8")
