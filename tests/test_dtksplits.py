@@ -387,27 +387,55 @@ def test_overlap_hint_updates_an_existing_function_and_replaces_a_label(tmp_path
         "fn_80057968 = .text3:0x80057968; // type:function size:0x8\n"
 
 
+def _module_project(tmp_path, *modules: str):
+    config = _overlap_project(tmp_path, "")
+    blocks = ""
+    for i, path in enumerate(modules):
+        name = Path(path).stem + (str(i) if i else "")
+        (config / "rels" / name).mkdir(parents=True)
+        (config / "rels" / name / "splits.txt").write_text(
+            "Sections:\n\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n", encoding="utf-8")
+        blocks += (f"- object: {path}\n  hash: 0\n  symbols: config/GABC01/rels/{name}/symbols.txt\n"
+                   f"  splits: config/GABC01/rels/{name}/splits.txt\n")
+    (config / "config.yml").write_text(f"object_base: orig/GABC01\nobject: sys/main.dol\nmodules:\n{blocks}",
+                                       encoding="utf-8")
+    return config
+
+
+# what dtk says of a module on a Wii game's disc (its REL in RELS.arc): the file's name, and in processing its module
+LOADING = "Failed: While loading object 'd_a_bg.rel'\n\nCaused by:\n"
+PROCESSING = "Failed: While processing object 'd_a_bg.rel' (module d_a_bg ID 3)\n\nCaused by:\n"
+MODULE_OVERLAP = "    Overlapping functions 0:0x00000100-0:0x00000200 -> 0:0x00000140\n"
+
+
 def test_a_modules_overlap_goes_in_its_own_symbols(tmp_path):
-    """A REL module's overlap (its section 1 is its .text, its addresses offsets in it) is said in the module's own
-    symbols.txt, with its own section's name, never in the program's; a module the config doesn't list gets nothing."""
+    """A REL module's overlap (its .text is its section 0, its addresses offsets in it) is said in the module's own
+    symbols.txt, with its own section's name, never in the program's: dtk names the module's file, as it does on a
+    real disc ("While loading object 'd_a_bg.rel'"), whatever path config.yml reads it from."""
     from decompnet.consoles.gc_wii.scratch import _overlap_hint
 
-    config = _overlap_project(tmp_path, "")
-    module = config / "rels" / "m400Dll"
-    module.mkdir(parents=True)
-    (module / "splits.txt").write_text("Sections:\n\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
-                                       "\t.data       type:data align:8\n", encoding="utf-8")
-    (config / "config.yml").write_text(
-        "object_base: orig/GABC01\nobject: sys/main.dol\nmodules:\n- object: files/dll/m400Dll.rel\n  hash: 0\n"
-        "  symbols: config/GABC01/rels/m400Dll/symbols.txt\n  splits: config/GABC01/rels/m400Dll/splits.txt\n",
-        encoding="utf-8")
-    tail = ("Failed: While loading REL 'orig/GABC01/game.iso:files/dll/m400Dll.rel'\n\nCaused by:\n"
-            "    Overlapping functions 0:0x00000100-0:0x00000200 -> 0:0x00000140\n")
-    assert _overlap_hint(tmp_path, "GABC01", tail) == "0x00000100"
-    assert (module / "symbols.txt").read_text(encoding="utf-8") == \
-        "fn_00000100 = .text:0x00000100; // type:function size:0x40\n"
-    assert (config / "symbols.txt").read_text(encoding="utf-8") == ""
-    assert _overlap_hint(tmp_path, "GABC01", tail.replace("m400Dll", "m401Dll")) is None
+    for n, context in enumerate((LOADING, PROCESSING)):
+        config = _module_project(tmp_path / str(n), "files/RELS.arc:rels/mmem/d_a_bg.rel")
+        root = config.parent.parent
+        assert _overlap_hint(root, "GABC01", context + MODULE_OVERLAP) == "0x00000100"
+        assert (config / "rels" / "d_a_bg" / "symbols.txt").read_text(encoding="utf-8") == \
+            "fn_00000100 = .text:0x00000100; // type:function size:0x40\n"
+        assert (config / "symbols.txt").read_text(encoding="utf-8") == ""
+
+
+def test_an_overlap_nothing_says_the_object_of_is_left_alone(tmp_path):
+    """No hint goes where it can't belong: a module the config doesn't list, two modules of one file name, and a
+    module's offset (or no context at all) said of the program: its addresses start at 0x80000000."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    config = _module_project(tmp_path / "a", "files/RELS.arc:rels/mmem/d_a_bg.rel")
+    root = config.parent.parent
+    assert _overlap_hint(root, "GABC01", LOADING.replace("d_a_bg", "d_a_xx") + MODULE_OVERLAP) is None
+    assert _overlap_hint(root, "GABC01", "Caused by:\n" + MODULE_OVERLAP) is None
+    assert _overlap_hint(root, "GABC01", "Failed: While loading object 'main.dol'\n" + MODULE_OVERLAP) is None
+    config = _module_project(tmp_path / "b", "files/a/d_a_bg.rel", "files/b/d_a_bg.rel")
+    assert _overlap_hint(config.parent.parent, "GABC01", LOADING + MODULE_OVERLAP) is None
+    assert not list((config / "rels").rglob("symbols.txt"))
 
 
 def test_a_modules_two_code_sections_get_files_of_their_own():

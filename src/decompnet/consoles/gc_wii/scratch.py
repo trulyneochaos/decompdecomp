@@ -592,30 +592,43 @@ def _section_name(splits: Path, index: int) -> str:
     return _splits_section(splits, index) or ".text"
 
 
-_REL_CONTEXT = re.compile(r"While loading REL '([^']+)'|While processing object '([^']+)' \(module (?:\S+ )?ID (\d+)\)")
+# the object a dtk error is about, as dtk names it in the error's context: "While loading object 'd_a_bg.rel'" (the
+# file's name alone, a module's or the program's main.dol) or "While processing object 'd_a_bg.rel' (module d_a_bg ID
+# 3)" (seen on a Wii game's disc: a REL in an archive, RELS.arc:rels/mmem/d_a_bg.rel)
+_CONTEXT = re.compile(r"While (?:loading|processing) object '([^']+)'(?: \(module (?:(\S+) )?ID (\d+)\))?")
+PROGRAM_START = 0x80000000  # where a program's addresses start; a module's are offsets in its sections
 
 
 def _failing_object(root: Path, game_id: str, log_tail: str) -> tuple[Path, Path] | None:
-    """(symbols.txt, splits.txt) of the object dtk's error is about: the program's, or a REL module's, which dtk names
-    in the error's context ("While loading REL 'files/m400Dll.rel'"; its addresses are offsets in the module's
-    sections, its section indices the module's). None for a module the config doesn't list."""
+    """(symbols.txt, splits.txt) of the object dtk's error is about: the program's (module ID 0, or the program's own
+    file), or the REL module config.yml lists with that file name (its addresses are offsets in the module's sections,
+    its section indices the module's: .text is 0). None when two modules share the name, or none has it. An error
+    without a context is taken for the program's (_overlap_hint checks its addresses are)."""
     config = root / "config" / game_id
-    m = _REL_CONTEXT.search(log_tail)
+    program = (config / "symbols.txt", config / "splits.txt")
+    m = _CONTEXT.search(log_tail)
     if m is None or m.group(3) == "0":
-        return config / "symbols.txt", config / "splits.txt"
-    named = (m.group(1) or m.group(2)).replace("\\", "/")
+        return program
     try:
         text = (config / "config.yml").read_text(encoding="utf-8")
     except OSError:
-        return None
+        text = ""
+
+    def base(path: str) -> str:
+        return re.split(r"[/\\:]", path)[-1]
+    named = base(m.group(1))
+    top = re.search(r"^object: (\S+)", text, re.M)
+    if m.group(3) is None and base(top.group(1) if top else "sys/main.dol") == named:
+        return program
+    found = []
     for block in re.finditer(r"^- object: (\S+)\n((?:  [^\n]*\n?)*)", text, re.M):
-        obj = block.group(1).replace("\\", "/")
-        if named == obj or named.endswith(("/" + obj, ":" + obj)) or obj.endswith("/" + named):
-            sym = re.search(r"^  symbols: (\S+)", block.group(2), re.M)
-            spl = re.search(r"^  splits: (\S+)", block.group(2), re.M)
-            if sym and spl:
-                return root / sym.group(1), root / spl.group(1)
-    return None
+        if base(block.group(1)) != named:
+            continue
+        sym = re.search(r"^  symbols: (\S+)", block.group(2), re.M)
+        spl = re.search(r"^  splits: (\S+)", block.group(2), re.M)
+        if sym and spl:
+            found.append((root / sym.group(1), root / spl.group(1)))
+    return found[0] if len(found) == 1 else None
 
 
 def _unique_in(path: Path) -> list[str]:
@@ -689,6 +702,8 @@ def _overlap_hint(root: Path, game_id: str, log_tail: str) -> str | None:
     path, splits = where
     sec_idx = int(m.group(1))
     start, end, inner = int(m.group(2), 16), int(m.group(3), 16), int(m.group(4), 16)
+    if (path == root / "config" / game_id / "symbols.txt") != (start >= PROGRAM_START):
+        return None  # a module's offset said of the program, or a program's address of a module: not this object's
     # #316: resolve the section index from splits.txt (e.g. `.text3` on a DOL with multiple `.text` sections)
     # instead of hardcoding `.text`, which would point at the last `.text` range after `_unique_sections`.
     section = _section_name(splits, sec_idx)
