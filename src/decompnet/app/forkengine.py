@@ -361,6 +361,10 @@ _ASM_DEF = re.compile(r"\s*(?:(?:static|inline|extern)\s+)*asm\b")
 _MSVC_C = re.compile(r"[_@]([A-Za-z_]\w*?)(?:@\d+)?")  # how MSVC decorates a C function's name (PC, Xbox)
 _OLD_SYMBOL = re.compile(r"@?[A-Za-z_]\w*(?:@\d+)?")  # rename_symbol's old name (a PC report's @f@8 too)
 _THUNK_NAME = re.compile(r"@\d+@[A-Za-z_]\w*")  # a CodeWarrior this-adjust thunk's name: @48@f__4CFooFv (#300)
+# dtk's code sections: .text, and the earlier ones of a program with several, renamed .text3 (#316); an auto unit of
+# code is named after its section (auto_03_80005E40_text3)
+_CODE_SECTION = re.compile(r"\.text\d*")
+_AUTO_CODE = re.compile(r"_(text\d*)$")
 # a source file that includes another source file: Mario Party 6's REL runtime.c files are one line,
 # #include "src/Runtime.PPCEABI.H/runtime.c" (its asm helpers, which every module links a copy of)
 _SOURCE_INCLUDE = re.compile(r'^\s*#\s*include\s*"([^"]+\.(?:c|cc|cp|cpp))"', re.M)
@@ -744,8 +748,10 @@ class ForkEngine:
         return json.loads(fn["meta"]) if fn["meta"] else {}
 
     @staticmethod
-    def _going_symbols(rows, symbols: dict[str, tuple[str, int, int]], lo: int, hi: int) -> set[str]:
-        """The rows' symbols whose code is in [lo, hi): the functions a split moves. A file-local function's row
+    def _going_symbols(rows, symbols: dict[str, tuple[str, int, int]], lo: int, hi: int,
+                       section: str | None = None) -> set[str]:
+        """The rows' symbols whose code is in [lo, hi) (of `section`: a REL module's sections each start at offset 0):
+        the functions a split moves. A file-local function's row
         symbol carries its address (`stateBusy_8023FC14`) where symbols.txt has the bare name (`stateBusy`,
         scope:local) at the same address: looked up verbatim it stayed in the kept file and its code moved without it
         (#300)."""
@@ -755,14 +761,11 @@ class ForkEngine:
             if not symbol:
                 continue
             known = symbols.get(symbol)
-            if known is not None:
-                address = known[1]
-            else:
+            if known is None:
                 bare = re.sub(r"_[0-9A-Fa-f]{8}$", "", symbol)
-                address = None
                 if bare != symbol and bare in symbols and f"{symbols[bare][1]:08X}" == symbol[-8:].upper():
-                    address = symbols[bare][1]
-            if address is not None and lo <= address < hi:
+                    known = symbols[bare]
+            if known is not None and (section is None or known[0] == section) and lo <= known[1] < hi:
                 out.add(symbol)
         return out
 
@@ -1482,8 +1485,9 @@ class ForkEngine:
             raise NetworkError(f"can't read the project's config for {version}: {e}") from None
 
     @staticmethod
-    def _text_extent(unit, syms: dict) -> tuple[int, int] | None:
-        """(start, end) in .text of an auto unit's code: its first symbol's address, its object's .text size."""
+    def _text_extent(unit, syms: dict, section: str = ".text") -> tuple[int, int] | None:
+        """(start, end) in `section` (.text, or a renamed code section: .text3, #316) of an auto unit's code: its first
+        symbol's address, its object's section size."""
         from io import BytesIO
 
         from elftools.elf.elffile import ELFFile
@@ -1492,21 +1496,21 @@ class ForkEngine:
             elf = ELFFile(BytesIO(unit.target.read_bytes()))
         except (OSError, AttributeError):
             return None
-        sec = elf.get_section_by_name(".text")
+        sec = elf.get_section_by_name(section)
         tab = elf.get_section_by_name(".symtab")
         if sec is None or tab is None or not sec["sh_size"]:
             return None
-        idx = next(i for i, x in enumerate(elf.iter_sections()) if x.name == ".text")
+        idx = next(i for i, x in enumerate(elf.iter_sections()) if x.name == section)
         first = min(((x["st_value"], x.name) for x in tab.iter_symbols()
                      if x["st_shndx"] == idx and x.name and x["st_info"]["type"] == "STT_FUNC"), default=None)
-        if first is None or first[1] not in syms or syms[first[1]][0] != ".text":
+        if first is None or first[1] not in syms or syms[first[1]][0] != section:
             return None
         start = syms[first[1]][1] - first[0]
         return start, start + sec["sh_size"]
 
     def code_without_files(self, slug: str, rep: dict | None = None) -> dict:
         """What start_files would do: {"create": [source paths of listed files that don't exist],
-        "split": [(module, source path, start, end, functions)]}."""
+        "split": [(module, source path, start, end, functions, section)]}."""
         proj, fp, cfg = self.get(slug)
         mods = self._modules(fp, cfg)
         src = fp.src_dir()
@@ -1529,18 +1533,21 @@ class ForkEngine:
                     if str(Path(f.name).with_suffix("")) == rest and f"{src}/{f.name}" in listed:
                         create.append(f"{src}/{f.name}")
                 continue
-            if not rest.endswith("_text") or not rep_fns.get(u.name, 1):
+            code = _AUTO_CODE.search(rest)
+            if code is None or not rep_fns.get(u.name, 1):
                 continue
-            extent = self._text_extent(u, dtksplits.symbols(mods[module].symbols))
+            section = "." + code.group(1)
+            extent = self._text_extent(u, dtksplits.symbols(mods[module].symbols), section)
             if extent is None:
                 continue
             folder = "auto" if module == "main" else f"REL/{module}"
             ext = ".cpp" if u.name in cpp else ".c"
-            name = f"{folder}/text_{extent[0]:08X}{ext}"
+            # (a module's sections each start at offset 0: its .text and .text1 files are named apart)
+            name = f"{folder}/{code.group(1)}_{extent[0]:08X}{ext}"
             while name in taken or (fp.root / src / name).exists() or f"{src}/{name}" in listed:
                 name = name[:-len(ext)] + "_" + ext
             taken.add(name)
-            split.append((module, name, extent[0], extent[1], rep_fns.get(u.name, 0)))
+            split.append((module, name, extent[0], extent[1], rep_fns.get(u.name, 0), section))
         return {"create": sorted(set(create)), "split": sorted(split)}
 
     def start_files(self, slug: str, log=print, agent: Agent | None = None) -> dict:
@@ -1572,8 +1579,8 @@ class ForkEngine:
                     sp_path = mods[module].splits
                     saved.setdefault(sp_path, sp_path.read_text(encoding="utf-8"))
                     sp = dtksplits.Splits.parse(saved[sp_path])
-                    for _, name, start, end, _n in items:
-                        sp.files.append(dtksplits.FileSplit(name, {".text": (start, end)}))
+                    for _, name, start, end, _n, section in items:
+                        sp.files.append(dtksplits.FileSplit(name, {section: (start, end)}))
                         p = fp.root / src / name
                         p.parent.mkdir(parents=True, exist_ok=True)
                         common = '#include "common.h"\n' if (fp.root / "include" / "common.h").is_file() else ""
@@ -1582,7 +1589,7 @@ class ForkEngine:
                                      + common, encoding="utf-8")
                         made.append(p)
                     sp_path.write_text(sp.render(), encoding="utf-8")
-                    text = dtksplits.add_objects(text, module, [name for _, name, _, _, _ in items])
+                    text = dtksplits.add_objects(text, module, [item[1] for item in items])
                 conf.write_text(text, encoding="utf-8")
                 log(f"giving {len(plan['split'])} stretch(es) of code a source file; the build splits the game again")
                 ok, out = fp.verify()
@@ -1609,6 +1616,28 @@ class ForkEngine:
                                 f"{len(made)} new source files for {n} functions")
         log(f"{len(made)} new source files; {n} more functions can be decompiled")
         return {"created": plan["create"], "split": [i[1] for i in plan["split"]], "functions": n}
+
+    @staticmethod
+    def _split_point(rel: str, sections: dict, codes: list[str], syms: dict, at: str) -> tuple[str | None, int] | None:
+        """(code section, address) where split_file divides `rel`, from what an agent gave as `at`: a symbol of
+        symbols.txt, an offset of one code section (.text1:0x40), or an offset (0x40; its section is the code section
+        holding it, said by the caller). None: a name to look up as the app knows its functions."""
+        where = at.strip()
+        named = re.fullmatch(r"(\.\w+):(?:0x)?([0-9A-Fa-f]+)", where)
+        if named:
+            if named.group(1) not in codes:
+                raise NetworkError(f"{rel} has no {named.group(1)} code (it has {', '.join(codes)})")
+            return named.group(1), int(named.group(2), 16)
+        if where in syms and syms[where][0] in codes:
+            return syms[where][0], syms[where][1]
+        if not re.fullmatch(r"(?:0x)?[0-9A-Fa-f]+", where):
+            return None
+        addr = int(where, 16)
+        holding = [c for c in codes if sections[c][0] < addr < sections[c][1]]
+        if len(holding) > 1:  # a module's sections each start at offset 0: its .text and .text1 can both hold it
+            raise NetworkError(f"0x{addr:X} is in {rel}'s {' and '.join(holding)}: say which, as "
+                               f"{holding[0]}:0x{addr:X}, or give the function's name")
+        return (holding[0] if holding else None), addr
 
     def split_file(self, agent: Agent | None, slug: str, path: str, at: str, new_name: str = "", data: str = "") -> str:
         """Divide a source file in two at a function: it and everything after it in the file's code go to a new file
@@ -1644,36 +1673,36 @@ class ForkEngine:
         if fp.link_states().get(rel, ("",))[0] != "NonMatching":
             raise NetworkError(f"{rel} is linked (or not in configure.py): a linked file is finished, don't split it")
         f = next(x for x in sp.files if x.name == name)
-        if ".text" not in f.sections:
+        codes = [sec for sec in f.sections if _CODE_SECTION.fullmatch(sec)]  # .text, or .text3 (#316)
+        if not codes:
             raise NetworkError(f"{rel} has no code to split")
         syms = dtksplits.symbols(mod.symbols)
-        lo, hi = f.sections[".text"]
-        where = at.strip()
-        if where in syms and syms[where][0] == ".text":
-            addr = syms[where][1]
-        elif re.fullmatch(r"(?:0x)?[0-9A-Fa-f]+", where):
-            addr = int(where, 16)
-        else:
+        point = self._split_point(rel, f.sections, codes, syms, at)
+        if point is None:
             try:
                 fn_row = self._fn(slug, at)
-                addr = syms[self._meta(fn_row).get("symbol")][1]
+                point = syms[self._meta(fn_row).get("symbol")][:2]
             except (NetworkError, KeyError):
-                raise NetworkError(f"`{at}` isn't a function of {rel}: give its name or .text offset") from None
-        starts = sorted(a for sec, a, _ in syms.values() if sec == ".text" and lo < a < hi)
+                raise NetworkError(f"`{at}` isn't a function of {rel}: give its name or {codes[0]} offset") from None
+        code, addr = point
+        code = code if code in codes else next((c for c in codes if f.sections[c][0] < addr < f.sections[c][1]),
+                                               codes[0])
+        lo, hi = f.sections[code]
+        starts = sorted(a for sec, a, _ in syms.values() if sec == code and lo < a < hi)
         if addr not in starts:
             raise NetworkError(f"`{at}` (0x{addr:X}) isn't the start of a function in {rel} (after its first one); "
-                               f"its code is .text 0x{lo:X}-0x{hi:X}")
+                               f"its code is {code} 0x{lo:X}-0x{hi:X}")
         ext = Path(name).suffix or ".c"
-        new = (new_name.strip().lstrip("./") or f"{Path(name).parent.as_posix()}/text_{addr:08X}{ext}")
+        new = (new_name.strip().lstrip("./") or f"{Path(name).parent.as_posix()}/{code.lstrip('.')}_{addr:08X}{ext}")
         new = new[len(src) + 1:] if new.startswith(src + "/") else new
         if not fp.safe_path(f"{src}/{new}", write=True) or (fp.root / src / new).exists() or \
                 any(x.name == new for x in sp.files):
             raise NetworkError(f"{src}/{new} exists already: pick another new_name")
-        moved_sections = {".text": (addr, hi)}
-        kept = dict(f.sections, **{".text": (lo, addr)})
+        moved_sections = {code: (addr, hi)}
+        kept = dict(f.sections, **{code: (lo, addr)})
         for part in data.replace(",", " ").split():
             sec, _, start = part.partition(":")
-            if sec not in f.sections or sec == ".text":
+            if sec not in f.sections or sec == code:
                 raise NetworkError(f"{rel} has no {sec} part to split (it has {', '.join(f.sections)})")
             a, b = f.sections[sec]
             cut = int(start, 16)
@@ -1689,7 +1718,7 @@ class ForkEngine:
         rows = self.net.store.all("SELECT id, name, meta FROM functions WHERE project_id=? AND unit=?", proj["id"], unit.name)
         with self._tree(proj).exclusive():  # no other build runs meanwhile
             text = old_path.read_text(errors="replace", encoding="utf-8") if old_path.exists() else ""
-            going = self._going_symbols(rows, syms, addr, hi)
+            going = self._going_symbols(rows, syms, addr, hi, code)
             new_text, rest, moved = self._divide(text, rows, going)
             scores_before = self._baseline(proj, fp, unit, text)[0] or {}
             saved = {conf: conf.read_text(encoding="utf-8"), mod.splits: mod.splits.read_text(encoding="utf-8"), old_path: text}
@@ -1960,9 +1989,10 @@ class ForkEngine:
 
     @staticmethod
     def _count_uncovered(rep: dict) -> dict:
-        """Code no source file covers (dtk's auto_..._text units): agents can't reach it until it has a file."""
+        """Code no source file covers (dtk's auto_..._text units, and auto_..._text3 of a renamed code section, #316):
+        agents can't reach it until it has a file."""
         autos = [u for u in rep.get("units", []) if (u.get("metadata") or {}).get("auto_generated")
-                 and u["name"].endswith("_text") and u.get("functions")]
+                 and _AUTO_CODE.search(u["name"]) and u.get("functions")]
         return {"stretches": len(autos), "functions": sum(len(u["functions"]) for u in autos)}
 
     def uncovered(self, slug: str) -> dict | None:

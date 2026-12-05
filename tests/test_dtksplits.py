@@ -2,6 +2,9 @@
 files in the right library with the settings its neighbours use, or a new library made like a sibling module's."""
 
 import struct
+from pathlib import Path
+
+import pytest
 
 from decompnet.forks import dtksplits
 
@@ -210,20 +213,27 @@ def test_modules_that_need_a_module_the_disc_keeps_compressed_are_left_out_at_on
     assert "\n- object: files/adv00.rel" in text and "\n- object: files/ev000b.rel" not in text and "# - object: files/ev000c.rel" in text
 
 
-def _ppc_elf(section_name: str, size: int) -> bytes:
-    """A minimal big-endian PowerPC ELF object with one code section of `size` bytes."""
-    ehdr_bytes, shdr_bytes = 52, 40
-    names = b"\0" + section_name.encode() + b"\0.shstrtab\0"
-    data = bytes(size)
-    shdrs = [
-        bytes(shdr_bytes),
-        struct.pack(">10I", 1, 1, 6, 0, ehdr_bytes, size, 0, 0, 4, 0),
-        struct.pack(">10I", 1 + len(section_name) + 1, 3, 0, 0, ehdr_bytes + size, len(names), 0, 0, 1, 0),
-    ]
+def _ppc_elf(section_name: str, size: int, function: str = "f") -> bytes:
+    """A minimal big-endian PowerPC ELF object: one code section of `size` bytes and a symbol table with `function`
+    at its start."""
+    ehdr_bytes, shdr_bytes, sym_bytes = 52, 40, 16
+    shstr = b"\0" + section_name.encode() + b"\0.symtab\0.strtab\0.shstrtab\0"
+    names = {n: shstr.index(n.encode() + b"\0") for n in (section_name, ".symtab", ".strtab", ".shstrtab")}
+    strtab = b"\0" + function.encode() + b"\0"
+    symtab = bytes(sym_bytes) + struct.pack(">IIIBBH", 1, 0, size, 0x12, 0, 1)  # GLOBAL FUNC in section 1
+    body = bytes(size)
+    offsets, at = [], ehdr_bytes
+    for blob in (body, symtab, strtab, shstr):
+        offsets.append(at)
+        at += len(blob)
+    shdrs = [bytes(shdr_bytes),
+             struct.pack(">10I", names[section_name], 1, 6, 0, offsets[0], size, 0, 0, 4, 0),
+             struct.pack(">10I", names[".symtab"], 2, 0, 0, offsets[1], len(symtab), 3, 1, 4, sym_bytes),
+             struct.pack(">10I", names[".strtab"], 3, 0, 0, offsets[2], len(strtab), 0, 0, 1, 0),
+             struct.pack(">10I", names[".shstrtab"], 3, 0, 0, offsets[3], len(shstr), 0, 0, 1, 0)]
     ehdr = (b"\x7fELF" + bytes([1, 2, 1]) + bytes(9)
-            + struct.pack(">HHIIIIIHHHHHH", 1, 20, 1, 0, 0, ehdr_bytes + size + len(names), 0, ehdr_bytes, 0, 0,
-                          shdr_bytes, len(shdrs), 2))
-    return ehdr + data + names + b"".join(shdrs)
+            + struct.pack(">HHIIIIIHHHHHH", 1, 20, 1, 0, 0, at, 0, ehdr_bytes, 0, 0, shdr_bytes, len(shdrs), 4))
+    return ehdr + body + symtab + strtab + shstr + b"".join(shdrs)
 
 
 def test_overlap_hint_uses_renamed_section_when_program_has_multiple_text_sections(tmp_path):
@@ -341,3 +351,303 @@ def test_code_units_and_file_ranges_include_renamed_text_sections(tmp_path):
         "src/auto/text_80005E40.c": [(0x80005E40, 0x80005E80)],
         "src/auto/text_80100000.c": [(0x80100000, 0x80100020)],
     }
+
+
+def test_the_entry_point_is_named_in_a_renamed_code_section(tmp_path):
+    """#316: the entry point may sit in .init0 or .text3 once _unique_sections renamed a duplicate."""
+    from decompnet.consoles.gc_wii.scratch import DOL_ENTRY_AT, _name_entry
+
+    for section in (".init0", ".text3"):
+        config = tmp_path / section / "config" / "GABC01"
+        config.mkdir(parents=True)
+        (config / "symbols.txt").write_text(f"fn_80003100 = {section}:0x80003100; // type:function size:0x10\n",
+                                            encoding="utf-8")
+        dol = bytearray(0x100)
+        struct.pack_into(">I", dol, DOL_ENTRY_AT, 0x80003100)
+        assert _name_entry(tmp_path / section, "GABC01", bytes(dol))
+        assert (config / "symbols.txt").read_text(encoding="utf-8").startswith(f"__start = {section}:0x80003100;")
+
+
+def _overlap_project(tmp_path, symbols: str) -> Path:
+    config = tmp_path / "config" / "GABC01"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "splits.txt").write_text("Sections:\n\t.init       type:code align:4\n\textab       type:rodata align:4\n"
+                                       "\textabindex  type:rodata align:4\n\t.text3      type:code align:4\n",
+                                       encoding="utf-8")
+    (config / "symbols.txt").write_text(symbols, encoding="utf-8")
+    return config
+
+
+TAIL = "Failed: While loading object 'main.dol'\n\nCaused by:\n    Overlapping functions 3:0x80057968-3:0x8005937C -> 3:0x80057970\n"
+
+
+def test_overlap_hint_updates_an_existing_function_and_replaces_a_label(tmp_path):
+    """The function at A gets its end at C (its size line updated in place, even when the old size starts with the new
+    one: size:0x80 isn't size:0x8); a label at A is replaced by the function."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    config = _overlap_project(tmp_path, "fn_80057968 = .text3:0x80057968; // type:function size:0x80 scope:global\n")
+    assert _overlap_hint(tmp_path, "GABC01", TAIL) == "0x80057968"
+    assert (config / "symbols.txt").read_text(encoding="utf-8") == \
+        "fn_80057968 = .text3:0x80057968; // type:function size:0x8 scope:global\n"
+    config = _overlap_project(tmp_path, "lbl_80057968 = .text3:0x80057968; // type:label scope:local\n")
+    assert _overlap_hint(tmp_path, "GABC01", TAIL) == "0x80057968"
+    assert (config / "symbols.txt").read_text(encoding="utf-8") == \
+        "fn_80057968 = .text3:0x80057968; // type:function size:0x8\n"
+
+
+def _module_project(tmp_path, *modules: str):
+    config = _overlap_project(tmp_path, "")
+    blocks = ""
+    for i, path in enumerate(modules):
+        from decompnet.consoles.gc_wii.scratch import _module_file
+
+        name = _module_file(path).split(".")[0] + (str(i) if i else "")
+        (config / "rels" / name).mkdir(parents=True)
+        (config / "rels" / name / "splits.txt").write_text(
+            "Sections:\n\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n", encoding="utf-8")
+        blocks += (f"- object: {path}\n  hash: 0\n  symbols: config/GABC01/rels/{name}/symbols.txt\n"
+                   f"  splits: config/GABC01/rels/{name}/splits.txt\n")
+    (config / "config.yml").write_text(f"object_base: orig/GABC01\nobject: sys/main.dol\nmodules:\n{blocks}",
+                                       encoding="utf-8")
+    return config
+
+
+# what dtk says of a module on a Wii game's disc (its REL in RELS.arc): the file's name, and in processing its module
+LOADING = "Failed: While loading object 'd_a_bg.rel'\n\nCaused by:\n"
+PROCESSING = "Failed: While processing object 'd_a_bg.rel' (module d_a_bg ID 3)\n\nCaused by:\n"
+MODULE_OVERLAP = "    Overlapping functions 0:0x00000100-0:0x00000200 -> 0:0x00000140\n"
+
+
+def test_a_modules_overlap_goes_in_its_own_symbols(tmp_path):
+    """A REL module's overlap (its .text is its section 0, its addresses offsets in it) is said in the module's own
+    symbols.txt, with its own section's name, never in the program's: dtk names the module's file, as it does on a
+    real disc ("While loading object 'd_a_bg.rel'"), whatever path config.yml reads it from."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    for n, context in enumerate((LOADING, PROCESSING)):
+        config = _module_project(tmp_path / str(n), "files/RELS.arc:rels/mmem/d_a_bg.rel")
+        root = config.parent.parent
+        assert _overlap_hint(root, "GABC01", context + MODULE_OVERLAP) == "0x00000100"
+        assert (config / "rels" / "d_a_bg" / "symbols.txt").read_text(encoding="utf-8") == \
+            "fn_00000100 = .text:0x00000100; // type:function size:0x40\n"
+        assert (config / "symbols.txt").read_text(encoding="utf-8") == ""
+
+
+def test_an_overlap_nothing_says_the_object_of_is_left_alone(tmp_path):
+    """No hint goes where it can't belong: a module the config doesn't list, two modules of one file name, and a
+    module's offset (or no context at all) said of the program: its addresses start at 0x80000000."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    config = _module_project(tmp_path / "a", "files/RELS.arc:rels/mmem/d_a_bg.rel")
+    root = config.parent.parent
+    assert _overlap_hint(root, "GABC01", LOADING.replace("d_a_bg", "d_a_xx") + MODULE_OVERLAP) is None
+    assert _overlap_hint(root, "GABC01", "Caused by:\n" + MODULE_OVERLAP) is None
+    assert _overlap_hint(root, "GABC01", "Failed: While loading object 'main.dol'\n" + MODULE_OVERLAP) is None
+    config = _module_project(tmp_path / "b", "files/a/d_a_bg.rel", "files/b/d_a_bg.rel")
+    assert _overlap_hint(config.parent.parent, "GABC01", LOADING + MODULE_OVERLAP) is None
+    assert not list((config / "rels").rglob("symbols.txt"))
+
+
+def test_a_modules_two_code_sections_get_files_of_their_own():
+    """A module's .text and .text1 both start at offset 0: their source files are named apart; the program's .text
+    keeps its usual name."""
+    from decompnet.consoles.gc_wii.scratch import _source_name
+
+    assert _source_name("m400Dll", ".text", 0) != _source_name("m400Dll", ".text1", 0)
+    assert _source_name("m400Dll", ".text1", 0) == "auto/m400Dll/text1_00000000.c"
+    assert _source_name(None, ".text", 0x80005E40) == "auto/text_80005E40.c"
+    assert _source_name(None, ".text3", 0x80005E40) == "auto/text3_80005E40.c"
+
+
+def test_project_tools_read_renamed_code_sections(tmp_path):
+    """#316, past the import: an auto unit of .text3 counts as code no file covers, its extent is read from its own
+    section, and a split moves only the functions of the section it divides."""
+    from types import SimpleNamespace
+
+    from decompnet.app.forkengine import ForkEngine
+
+    rep = {"units": [{"name": "main/auto_03_80005E40_text3", "metadata": {"auto_generated": True},
+                      "functions": [{"name": "fn_80005E40"}]},
+                     {"name": "main/auto_04_80060000_rodata4", "metadata": {"auto_generated": True},
+                      "functions": [{"name": "x"}]}]}
+    assert ForkEngine._count_uncovered(rep) == {"stretches": 1, "functions": 1}
+    obj = tmp_path / "text3.o"
+    obj.write_bytes(_ppc_elf(".text3", 0x40, "fn_80005E40"))
+    syms = {"fn_80005E40": (".text3", 0x80005E40, 0x40)}
+    assert ForkEngine._text_extent(SimpleNamespace(target=obj), syms, ".text3") == (0x80005E40, 0x80005E80)
+    assert ForkEngine._text_extent(SimpleNamespace(target=obj), syms) is None  # (no .text in it)
+    rows = [{"meta": '{"symbol": "a"}'}, {"meta": '{"symbol": "b"}'}]
+    both = {"a": (".text", 0x100, 4), "b": (".text1", 0x100, 4)}
+    assert ForkEngine._going_symbols(rows, both, 0x100, 0x200, ".text1") == {"b"}
+
+
+def test_split_file_is_told_which_code_section_an_offset_is_in():
+    """A module's file can hold code of two sections at the same offsets (.text and .text1 both start at 0): an offset
+    in both is refused until the agent says which (.text1:0x40); a symbol or a section's offset says it already."""
+    from decompnet.app.forkengine import ForkEngine
+    from decompnet.network import NetworkError
+
+    sections = {".text": (0, 0x100), ".text1": (0, 0x80), ".data": (0, 0x20)}
+    codes = [".text", ".text1"]
+    syms = {"fn_3_40": (".text1", 0x40, 8), "lbl_3_10": (".data", 0x10, 4)}
+    point = ForkEngine._split_point
+    assert point("a.c", sections, codes, syms, ".text1:0x40") == (".text1", 0x40)
+    assert point("a.c", sections, codes, syms, "fn_3_40") == (".text1", 0x40)
+    assert point("a.c", sections, codes, syms, "0xC0") == (".text", 0xC0)  # only .text holds it
+    assert point("a.c", sections, codes, syms, "lbl_3_10") is None  # not code: looked up as a function
+    with pytest.raises(NetworkError, match="say which, as .text:0x40"):
+        point("a.c", sections, codes, syms, "0x40")
+    with pytest.raises(NetworkError, match="has no .data code"):
+        point("a.c", sections, codes, syms, ".data:0x10")
+
+
+def _module_sections(tmp_path, name: str, sections: str) -> Path:
+    path = tmp_path / "config" / "GABC01" / "rels" / name / "splits.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Sections:\n" + sections, encoding="utf-8")
+    (path.parent / "symbols.txt").write_text("", encoding="utf-8")
+    return path
+
+
+def test_a_modules_sections_named_alike_get_codewarriors_names(tmp_path):
+    """dtk's own reading of a Wii game's module (d_a_obj_eff, in RELS.arc): its 4-byte .ctors, .dtors and .rodata all
+    named .rodata, its .data .section5. Named as CodeWarrior names a module's sections by index, as the game's public
+    decomp has them, before _unique_sections would make .rodata1 and .rodata2 of them (CodeWarrior's linker crashed on
+    those: "internal linker error: File: 'ELF_gen.c' Line: 978")."""
+    from decompnet.consoles.gc_wii.scratch import _standard_module_sections, _unique_sections
+
+    path = _module_sections(tmp_path, "d_a_obj_eff", "\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.rodata     type:rodata align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.section5   type:data align:8\n")
+    assert _standard_module_sections(tmp_path, "GABC01") == [
+        "d_a_obj_eff .ctors", "d_a_obj_eff .dtors", "d_a_obj_eff .data"]
+    assert path.read_text(encoding="utf-8") == (
+        "Sections:\n\t.text       type:code align:4\n\t.ctors      type:rodata align:8\n"
+        "\t.dtors      type:rodata align:4\n\t.rodata     type:rodata align:8\n\t.data       type:data align:8\n")
+    assert not (path.parent / "symbols.txt").exists()  # (analysed again with the names)
+    assert _unique_sections(tmp_path, "GABC01") == [] and _standard_module_sections(tmp_path, "GABC01") == []
+
+
+def test_a_modules_unnamed_section_is_named_by_its_index(tmp_path):
+    """A section dtk couldn't name (.section4: 16 bytes of constants) gets its index's name; where the list isn't in
+    index order (a section left out before it), only the unnamed ones are named, by the index dtk gave them."""
+    from decompnet.consoles.gc_wii.scratch import _standard_module_sections
+
+    _module_sections(tmp_path, "nisDll", "\t.text       type:code align:4\n\t.ctors      type:rodata align:4\n"
+                     "\t.dtors      type:rodata align:4\n\t.section4   type:data align:8\n")
+    path = _module_sections(tmp_path, "gapDll", "\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.rodata     type:rodata align:8\n\t.section5   type:data align:8\n\t.section4   type:data align:8\n")
+    assert _standard_module_sections(tmp_path, "GABC01") == ["gapDll .data", "nisDll .rodata"]
+    assert "\t.rodata     type:rodata align:8\n\t.rodata     type:rodata align:8\n\t.data" in path.read_text(encoding="utf-8")
+
+def _rel_head(module_id: int) -> bytes:
+    """The first bytes of a REL module (version 3, two sections), enough for is_rel."""
+    head = bytearray(0x60)
+    struct.pack_into(">IIIII", head, 0, module_id, 0, 0, 2, 0x40)
+    struct.pack_into(">I", head, 0x1C, 3)
+    return bytes(head)
+
+
+def test_a_discs_compressed_modules_are_read_unpacked(tmp_path, monkeypatch):
+    """A Wii game keeps its modules compressed with Nintendo's LZ (files/rels/d_profileNP.rel.LZ): the import reads
+    them through dtk's :nlzss, which unpacks them (copied out under their file's name), names them without .rel.LZ,
+    and keeps the unpacked module's sha1, which the build makes."""
+    import hashlib
+
+    from decompnet.consoles.gc_wii import scratch
+
+    files = ["sys/main.dol", "files/rels/d_profileNP.rel.LZ", "files/rels/d_basesNP.rel.LZ", "files/Message/a.arc"]
+    copied = []
+
+    def copy(disc, inner, dest):
+        dest.mkdir(parents=True, exist_ok=True)
+        for k, path in enumerate(inner):
+            copied.append(path)
+            (dest / scratch._module_file(path)).write_bytes(_rel_head(k + 1))
+    monkeypatch.setattr(scratch, "vfs_list", lambda disc: files)
+    monkeypatch.setattr(scratch, "vfs_copy", copy)
+    found = scratch.disc_modules(tmp_path / "game.rvz")
+    assert copied == ["files/rels/d_profileNP.rel.LZ:nlzss", "files/rels/d_basesNP.rel.LZ:nlzss"]
+    assert [(name, path, module) for name, path, _, module in found] == [
+        ("d_profileNP", "files/rels/d_profileNP.rel.LZ:nlzss", 1), ("d_basesNP", "files/rels/d_basesNP.rel.LZ:nlzss", 2)]
+    assert found[0][2] == hashlib.sha1(_rel_head(1)).hexdigest()
+
+
+def test_a_compressed_modules_errors_are_its_own(tmp_path):
+    """dtk names a compressed module by its file (d_profileNP.rel.LZ): an overlap goes in its own symbols.txt, and a
+    module dtk can't analyse is left out by its config block."""
+    from decompnet.consoles.gc_wii.scratch import _drop_module, _overlap_hint
+
+    config = _module_project(tmp_path, "files/rels/d_profileNP.rel.LZ:nlzss")
+    root = config.parent.parent
+    tail = "Failed: While loading object 'd_profileNP.rel.LZ'\n\nCaused by:\n" + MODULE_OVERLAP
+    assert _overlap_hint(root, "GABC01", tail) == "0x00000100"
+    assert (config / "rels" / "d_profileNP" / "symbols.txt").is_file()
+    tail = "Failed: While processing object 'd_profileNP.rel.LZ' (module d_profileNP ID 1)\n\nCaused by:\n    oops\n"
+    assert _drop_module(root, "GABC01", tail) == ["d_profileNP"]
+    assert "# - object: files/rels/d_profileNP.rel.LZ:nlzss" in (config / "config.yml").read_text(encoding="utf-8")
+
+
+UNALIGNED = ("Failed: While processing object 'main.dol' (module ID 0)\n\nCaused by:\n"
+             "    0: Failed to write build/RMGE01/asm/auto_07_8054EE20_data.s\n"
+             "    1: Unaligned symbol entry @ 0x805668DE:\n"
+             '       \t[ObjSymbol { name: "lbl_80566898", demangled_name: None, address: 96888, section: Some(0), size: 70 }]\n')
+
+
+def test_a_relocation_dtk_found_in_strings_is_blocked(tmp_path, monkeypatch):
+    """What dtk said of a Wii game's .data (its import stopped there): a word it took for an address at 0x805668DC
+    runs across a string's start at 0x805668DE. The relocation is blocked in config.yml, as the game's public decomp
+    blocks it (block_relocations: - source: .data:0x805668DC), once; a module's error, or an aligned one, isn't."""
+    from decompnet.consoles.gc_wii import scratch
+
+    config = tmp_path / "config" / "RMGE01"
+    config.mkdir(parents=True)
+    (config / "config.yml").write_text("object_base: orig/RMGE01\nobject: sys/main.dol\n", encoding="utf-8")
+    (config / "splits.txt").write_text("Sections:\n\t.init       type:code align:4\n\t.data       type:data align:32\n",
+                                       encoding="utf-8")
+    monkeypatch.setattr(scratch, "_dtk_sections", lambda dol: [(".init", 0x80004000, 0x2000),
+                                                               (".data", 0x8054EE20, 0x30000)])
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED) == ".data:0x805668DC"
+    assert (config / "config.yml").read_text(encoding="utf-8").endswith(
+        "block_relocations:\n- source: .data:0x805668DC\n")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED) is None  # said once: no loop
+    second = UNALIGNED.replace("0x805668DE", "0x80560002")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", second) == ".data:0x80560000"
+    assert "block_relocations:\n- source: .data:0x80560000\n- source: .data:0x805668DC\n" in \
+        (config / "config.yml").read_text(encoding="utf-8")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED.replace("0x805668DE", "0x805668E0")) is None
+    module = UNALIGNED.replace("(module ID 0)", "(module d_a_bg ID 3)")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", module) is None
+
+
+def test_the_runtimes_table_entries_are_kept_by_the_link(tmp_path):
+    """CodeWarrior's linker stripped the runtime's constructor and destructor table entries from a Wii game's split
+    objects (nothing refers to them): its .ctors came out 0x20 short and its main.dol differed. Kept through
+    config.yml's force_active (the linker script's FORCEACTIVE), it rebuilt byte for byte. Only the entries the
+    program has, once, after a list the config has already."""
+    from decompnet.consoles.gc_wii.scratch import _keep_runtime_entries
+
+    config = tmp_path / "config" / "RMGE01"
+    config.mkdir(parents=True)
+    (config / "symbols.txt").write_text(
+        "__init_cpp_exceptions_reference = .ctors:0x8052D280; // type:object size:0x4 scope:global\n"
+        "_ctors = .ctors:0x8052D280; // type:label scope:global data:4byte\n"
+        "__destroy_global_chain_reference = .dtors:0x8052DEE0; // type:object size:0x4 scope:global\n"
+        "__fini_cpp_exceptions_reference = .dtors:0x8052DEE4; // type:object size:0x4 scope:global\n",
+        encoding="utf-8")
+    (config / "config.yml").write_text("object_base: orig/RMGE01\nobject: sys/main.dol\n", encoding="utf-8")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == [
+        "__init_cpp_exceptions_reference", "__fini_cpp_exceptions_reference", "__destroy_global_chain_reference"]
+    assert (config / "config.yml").read_text(encoding="utf-8").endswith(
+        "force_active:\n- __init_cpp_exceptions_reference\n- __fini_cpp_exceptions_reference\n"
+        "- __destroy_global_chain_reference\n")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == []  # said once: no loop
+
+    (config / "symbols.txt").write_text(
+        "__init_cpp_exceptions_reference = .ctors:0x80300000; // type:object size:0x4 scope:global\n", encoding="utf-8")
+    (config / "config.yml").write_text("object: sys/main.dol\nforce_active:\n- _MetroTRK_Has_Framing\nmodules:\n"
+                                       "- object: files/a.rel\n  hash: 0\n", encoding="utf-8")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == ["__init_cpp_exceptions_reference"]
+    assert "force_active:\n- _MetroTRK_Has_Framing\n- __init_cpp_exceptions_reference\nmodules:\n" in \
+        (config / "config.yml").read_text(encoding="utf-8")

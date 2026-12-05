@@ -228,13 +228,24 @@ def is_compressed_rel(data: bytes) -> bool:
     return b"SaCompGC" in data[:REL_HEADER_BYTES] or b"SACompGC" in data[:REL_HEADER_BYTES]
 
 
+NLZSS = ":nlzss"  # dtk's VFS suffix that unpacks Nintendo's LZ: New Super Mario Bros. Wii keeps its modules so
+
+
+def _module_file(path: str) -> str:
+    """A module's file name, as dtk copies it out: its last path part, without the VFS's unpacking suffix."""
+    return path.removesuffix(NLZSS).replace(":", "/").rsplit("/", 1)[-1]
+
+
 def disc_modules(disc: Path, packed: list[str] | None = None) -> list[tuple[str, str, str, int]]:
     """The REL modules on a disc: (name, path in the disc, sha1, module id), in the disc's order. Modules can also
     be packed in an archive (Twilight Princess keeps 134 of its 250 in files/RELS.arc): dtk reads those by the
-    path "files/RELS.arc:mmem/d_a_bg.rel". Archives are looked into when their name says they hold RELs.
+    path "files/RELS.arc:mmem/d_a_bg.rel". Archives are looked into when their name says they hold RELs. A module
+    compressed with Nintendo's LZ (a Wii game's files/rels/d_profileNP.rel.LZ) is read unpacked, through dtk's
+    ":nlzss" suffix: its sha1 is the unpacked module's, which the build makes.
     `packed`: gets the paths of modules compressed in a way decompdecomp can't read (see is_compressed_rel)."""
     files = vfs_list(disc)
     rels = [f for f in files if f.lower().endswith(".rel")]
+    rels += [f + NLZSS for f in files if f.lower().endswith(".rel.lz")]
     for arc in (f for f in files if re.search(r"rel", Path(f).name, re.I) and Path(f).suffix.lower() in (".arc", ".szs", ".carc")):
         try:
             rels += [f"{arc}:{inner}" for inner in vfs_list(Path(f"{disc}:{arc}")) if inner.lower().endswith(".rel")]
@@ -243,19 +254,20 @@ def disc_modules(disc: Path, packed: list[str] | None = None) -> list[tuple[str,
     if not rels:
         return []
     out, names = [], set()
-    unique = len({Path(r).name for r in rels}) == len(rels)
+    unique = len({_module_file(r) for r in rels}) == len(rels)
     with tempfile.TemporaryDirectory(prefix="decompwtf-rels-") as tmp:
         if unique:  # all at once; else one folder each (two modules may share a file name in different folders)
             vfs_copy(disc, rels, Path(tmp) / "all")
         for i, rel in enumerate(rels):
             if not unique:
                 vfs_copy(disc, [rel], Path(tmp) / str(i))
-            data = (Path(tmp) / ("all" if unique else str(i)) / Path(rel).name).read_bytes()
+            data = (Path(tmp) / ("all" if unique else str(i)) / _module_file(rel)).read_bytes()
             if not is_rel(data):
                 if packed is not None and is_compressed_rel(data):
                     packed.append(rel)
                 continue
-            name = re.sub(r"[^A-Za-z0-9_]", "_", Path(rel).stem) or f"module{i}"
+            stem = re.sub(r"\.rel(\.lz)?$", "", _module_file(rel), flags=re.I)
+            name = re.sub(r"[^A-Za-z0-9_]", "_", stem) or f"module{i}"
             while name in names:
                 name += "_"
             names.add(name)
@@ -538,27 +550,35 @@ REL_SECTIONS = {1: (".text", "code"), 2: (".ctors", "rodata"), 3: (".dtors", "ro
 
 
 def _standard_module_sections(root: Path, game_id: str) -> list[str]:
-    """A module section dtk couldn't name (Mario Party 4's nisDll: 16 bytes of constants as ".section4", type data)
-    is left out of the rebuilt module. Give it CodeWarrior's name for its index, when that name isn't taken, and let
-    dtk analyse the module again. Returns the names given."""
+    """A module's sections as CodeWarrior names them by index (REL_SECTIONS), where dtk's names would break the
+    build: a section it couldn't name (Mario Party 4's nisDll: 16 bytes of constants as ".section4", type data) is
+    left out of the rebuilt module, and sections it named alike by their contents (a Wii game's d_a_obj_eff: its
+    4-byte .ctors, .dtors and .rodata all ".rodata", its .data ".section5") stop dtk reading the module back
+    ("Multiple sections with name .rodata"), while the names _unique_sections would give them (.rodata1) crash
+    CodeWarrior's linker. A module's sections are listed in their index order, .text (1) first, so a section's index
+    is its place in the list plus one, as a ".sectionN" in it confirms; where one says otherwise, only those are
+    named. A name is given when no other section of the module has it, and dtk analyses the module again. Returns the
+    names given. (Before _unique_sections: a module's duplicates are CodeWarrior's names, not new ones.)"""
     named = []
     for path in sorted((root / "config" / game_id / "rels").glob("*/splits.txt")):
-        text = path.read_text(encoding="utf-8")
-        m = re.search(r"^Sections:\n((?:\t.*\n?)+)", text, re.M)
-        if not m:
+        lines, names = _splits_sections(path)
+        if not lines:
             continue
-        lines = m.group(1).rstrip("\n").split("\n")
-        names = [(_SECTION_LINE.match(line) or [None, None])[1] for line in lines]
+        unnamed = {i: int(k.group(1)) for i, name in enumerate(names) if (k := re.fullmatch(r"\.section(\d+)", name or ""))}
+        in_order = all(index == i + 1 for i, index in unnamed.items())
         changed = False
         for i, name in enumerate(names):
-            k = re.fullmatch(r"\.section(\d+)", name or "")
-            standard = REL_SECTIONS.get(int(k.group(1))) if k else None
-            if standard and standard[0] not in names:
-                align = re.search(r"align:\d+", lines[i])
-                lines[i] = f"\t{standard[0]:<11} type:{standard[1]}" + (f" {align.group(0)}" if align else "")
-                names[i] = standard[0]
-                named.append(f"{path.parent.name} {standard[0]}")
-                changed = True
+            alike = name is not None and names.count(name) > 1
+            if i not in unnamed and not (alike and in_order):
+                continue
+            standard = REL_SECTIONS.get(unnamed.get(i, i + 1))
+            if standard is None or standard[0] == name or standard[0] in names[:i] + names[i + 1:]:
+                continue
+            align = re.search(r"align:\d+", lines[i])
+            lines[i] = f"\t{standard[0]:<11} type:{standard[1]}" + (f" {align.group(0)}" if align else "")
+            names[i] = standard[0]
+            named.append(f"{path.parent.name} {standard[0]}")
+            changed = True
         if changed:
             path.write_text("Sections:\n" + "\n".join(lines) + "\n", encoding="utf-8")
             (path.parent / "symbols.txt").unlink(missing_ok=True)
@@ -579,24 +599,59 @@ def _splits_sections(path: Path) -> tuple[list[str], list[str | None]]:
     return lines, names
 
 
-def _splits_section(root: Path, game_id: str, index: int) -> str | None:
-    """The section name at `index` in `splits.txt`, when present (#316: dtk errors identify sections by index,
+def _splits_section(splits: Path, index: int) -> str | None:
+    """The section name at `index` in a splits.txt, when present (#316: dtk errors identify sections by index,
     and a program with multiple `.text` sections renames earlier ones to `.text3` etc. in `splits.txt`)."""
-    _, names = _splits_sections(root / "config" / game_id / "splits.txt")
+    _, names = _splits_sections(splits)
     if 0 <= index < len(names) and names[index]:
         return names[index]
     return None
 
 
-def _section_name(root: Path, game_id: str, index: int, dol: bytes | None = None) -> str:
-    """Resolve dtk's section `index` to its name in `splits.txt`, else from `dol`, else `.text`."""
-    if (name := _splits_section(root, game_id, index)):
-        return name
-    if dol is not None:
-        sections = _dtk_sections(dol)
-        if 0 <= index < len(sections):
-            return sections[index][0]
-    return ".text"
+def _section_name(splits: Path, index: int) -> str:
+    """dtk's section `index` by its name in a splits.txt, else `.text`. Before dtk has written splits.txt (its first
+    analysis failed) nothing else says: `dtk dol info` runs the same function analysis before it prints the sections,
+    so it fails the same way."""
+    return _splits_section(splits, index) or ".text"
+
+
+# the object a dtk error is about, as dtk names it in the error's context: "While loading object 'd_a_bg.rel'" (the
+# file's name alone, a module's or the program's main.dol) or "While processing object 'd_a_bg.rel' (module d_a_bg ID
+# 3)" (seen on a Wii game's disc: a REL in an archive, RELS.arc:rels/mmem/d_a_bg.rel)
+_CONTEXT = re.compile(r"While (?:loading|processing) object '([^']+)'(?: \(module (?:(\S+) )?ID (\d+)\))?")
+PROGRAM_START = 0x80000000  # where a program's addresses start; a module's are offsets in its sections
+
+
+def _failing_object(root: Path, game_id: str, log_tail: str) -> tuple[Path, Path] | None:
+    """(symbols.txt, splits.txt) of the object dtk's error is about: the program's (module ID 0, or the program's own
+    file), or the REL module config.yml lists with that file name (its addresses are offsets in the module's sections,
+    its section indices the module's: .text is 0). None when two modules share the name, or none has it. An error
+    without a context is taken for the program's (_overlap_hint checks its addresses are)."""
+    config = root / "config" / game_id
+    program = (config / "symbols.txt", config / "splits.txt")
+    m = _CONTEXT.search(log_tail)
+    if m is None or m.group(3) == "0":
+        return program
+    try:
+        text = (config / "config.yml").read_text(encoding="utf-8")
+    except OSError:
+        text = ""
+
+    def base(path: str) -> str:  # (a compressed module's config path ends in dtk's :nlzss: its file is before it)
+        return re.split(r"[/\\:]", path.removesuffix(NLZSS))[-1]
+    named = base(m.group(1))
+    top = re.search(r"^object: (\S+)", text, re.M)
+    if m.group(3) is None and base(top.group(1) if top else "sys/main.dol") == named:
+        return program
+    found = []
+    for block in re.finditer(r"^- object: (\S+)\n((?:  [^\n]*\n?)*)", text, re.M):
+        if base(block.group(1)) != named:
+            continue
+        sym = re.search(r"^  symbols: (\S+)", block.group(2), re.M)
+        spl = re.search(r"^  splits: (\S+)", block.group(2), re.M)
+        if sym and spl:
+            found.append((root / sym.group(1), root / spl.group(1)))
+    return found[0] if len(found) == 1 else None
 
 
 def _unique_in(path: Path) -> list[str]:
@@ -654,21 +709,27 @@ def differing_files(root: Path, game_id: str, log_tail: str) -> list[str] | None
     return failed or None
 
 
-def _overlap_hint(root: Path, game_id: str, log_tail: str, dol: bytes | None = None) -> str | None:
+def _overlap_hint(root: Path, game_id: str, log_tail: str) -> str | None:
     """dtk stops at "Overlapping functions A-B -> C" when hand-written code looks like a function starting inside
     another: Mario Kart Wii's DWCi_Np_CPUCopyFast, a copy routine with entry points of its own, which dtk's first
     analysis cuts in two and then can't read back. The fix is the community's: one function. A function of dtk's
     that ends right where A starts gets A's code too (up to B); otherwise A is declared to end where C starts.
+    A REL module's overlap is said in its own symbols.txt, with its own sections (_failing_object).
     Returns the address it changed, or None when there's nothing left to try."""
     m = _OVERLAP.search(log_tail)
     if not m:
         return None
+    where = _failing_object(root, game_id, log_tail)
+    if where is None:
+        return None
+    path, splits = where
     sec_idx = int(m.group(1))
     start, end, inner = int(m.group(2), 16), int(m.group(3), 16), int(m.group(4), 16)
+    if (path == root / "config" / game_id / "symbols.txt") != (start >= PROGRAM_START):
+        return None  # a module's offset said of the program, or a program's address of a module: not this object's
     # #316: resolve the section index from splits.txt (e.g. `.text3` on a DOL with multiple `.text` sections)
     # instead of hardcoding `.text`, which would point at the last `.text` range after `_unique_sections`.
-    section = _section_name(root, game_id, sec_idx, dol)
-    path = root / "config" / game_id / "symbols.txt"
+    section = _section_name(splits, sec_idx)
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     line_re = rf"^(\S+) = {re.escape(section)}:0x([0-9A-Fa-f]{{8}});(.*?)size:0x([0-9A-Fa-f]+)(.*)$"
     lines = text.splitlines()
@@ -684,7 +745,7 @@ def _overlap_hint(root: Path, game_id: str, log_tail: str, dol: bytes | None = N
         return f"0x{int(mm.group(2), 16):08X}"
     size = f"size:0x{inner - start:X}"
     if at is not None:
-        if f" {size}" in lines[at]:
+        if re.search(rf"\b{size}\b", lines[at]):
             return None  # already said: dtk didn't take it
         mm = re.match(line_re, lines[at])
         lines[at] = f"{mm.group(1)} = {section}:0x{mm.group(2)};{mm.group(3)}{size}{mm.group(5)}"
@@ -785,7 +846,7 @@ def _declare_function(root: Path, game_id: str, dol: bytes, log_tail: str) -> tu
     section = next((s for s in sections if s[1] <= address < s[1] + s[2]), None)
     if size is None or section is None:
         return None
-    sec_name = _splits_section(root, game_id, sec_idx) or section[0]
+    sec_name = _splits_section(root / "config" / game_id / "splits.txt", sec_idx) or section[0]
     path = root / "config" / game_id / "symbols.txt"
     text = path.read_text(encoding="utf-8") if path.exists() else ""
     if re.search(rf"^\S+ = {re.escape(sec_name)}:0x{address:08X}; // type:function size:0x{size:X}\b", text, re.M):
@@ -805,6 +866,51 @@ def _dtk_sections(dol: bytes) -> list[tuple[str, int, int]]:
     table = res.stdout.split("Sections:", 1)[-1].split("\n\n", 1)[0]
     return [(m.group(1), int(m.group(2), 16), int(m.group(3), 16))
             for m in re.finditer(r"^[ \t]*(\S+) \| 0x([0-9A-Fa-f]+)\s*\| 0x([0-9A-Fa-f]+)\s*\|", table, re.M)]
+
+
+_UNALIGNED = re.compile(r"Unaligned symbol entry @ 0x([0-9A-Fa-f]{8})")
+WORD = 4
+
+
+def _block_relocation(root: Path, game_id: str, dol: bytes, log_tail: str) -> str | None:
+    """dtk stops writing a data unit's assembly at "Unaligned symbol entry @ X" when a relocation it found in the
+    program's data (a word that looks like an address, inside strings) runs across the start of a symbol: Super Mario
+    Galaxy's .data at 0x805668DC, two bytes before a string at 0x805668DE. Its decomp blocks that relocation in
+    config.yml (block_relocations: - source: .data:0x805668DC), and so does this: the word holding X, by its section's
+    name in splits.txt. Returns the place blocked, None when it isn't such an error or that place is blocked already.
+    (The program's only: a module's data is relocated by the module's own table.)"""
+    m = _UNALIGNED.search(log_tail)
+    context = _CONTEXT.search(log_tail)
+    if not m or (context is not None and context.group(3) not in (None, "0")):
+        return None
+    addr = int(m.group(1), 16)
+    source = addr & ~(WORD - 1)
+    if source == addr or addr < PROGRAM_START:
+        return None
+    sections = _dtk_sections(dol)
+    index = next((i for i, (_, start, size) in enumerate(sections) if start <= source < start + size), None)
+    if index is None:
+        return None
+    section = _splits_section(root / "config" / game_id / "splits.txt", index) or sections[index][0]
+    path = root / "config" / game_id / "config.yml"
+    text = path.read_text(encoding="utf-8")
+    entry = f"- source: {section}:0x{source:08X}"
+    if entry in text:
+        return None
+    if re.search(r"^block_relocations:\n", text, re.M):
+        text = re.sub(r"^block_relocations:\n", f"block_relocations:\n{entry}\n", text, count=1, flags=re.M)
+    else:
+        text = text.rstrip("\n") + f"\nblock_relocations:\n{entry}\n"
+    path.write_text(text, encoding="utf-8")
+    return f"{section}:0x{source:08X}"
+
+
+def _source_name(module: str | None, section: str, start: int) -> str:
+    """The source file a stretch of code dtk found gets: auto/text_<start>.c (a module's in auto/<module>/). A module's
+    addresses are offsets in each of its sections, so two code sections can both start at 0: a file is named after
+    its section and start (text_00000000.c, text1_00000000.c; the program's .text3 is text3_80005E40.c)."""
+    file = f"{section.lstrip('.')}_{start:08X}.c"
+    return f"auto/{file}" if module is None else f"auto/{module}/{file}"
 
 
 def _code_units(root: Path, game_id: str) -> list[tuple[str | None, int, int, str]]:
@@ -830,6 +936,40 @@ def _code_units(root: Path, game_id: str) -> list[tuple[str | None, int, int, st
     return sorted(out, key=lambda u: (u[0] or "", u[1]))
 
 
+# CodeWarrior's runtime puts three entries in the program's constructor and destructor tables (__init_cpp_exceptions.cpp
+# and global_destructor_chain.c): nothing refers to them, so CodeWarrior's linker strips them from a link of the split
+# objects unless it's told to keep them. The tables then come out short and every section after them moves: a Wii
+# game's .ctors was 0x20 bytes short and its main.dol differed; another's 758 modules all differed, their references
+# into the program off by the same 0x20.
+RUNTIME_TABLE_ENTRIES = ("__init_cpp_exceptions_reference", "__fini_cpp_exceptions_reference",
+                         "__destroy_global_chain_reference")
+
+
+def _keep_runtime_entries(root: Path, game_id: str) -> list[str]:
+    """Have the link keep the runtime's constructor and destructor table entries the program has (config.yml's
+    force_active, which dtk writes into the linker script's FORCEACTIVE, as the community's decomps do). Returns the
+    names added; [] when there's none to add."""
+    config = root / "config" / game_id
+    try:
+        symbols = (config / "symbols.txt").read_text(encoding="utf-8")
+        text = (config / "config.yml").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    found = [n for n in RUNTIME_TABLE_ENTRIES if re.search(rf"^{re.escape(n)} = \.[cd]tors:", symbols, re.M)]
+    listed = re.search(r"^force_active:\n((?:- \S+\n?)*)", text, re.M)
+    have = set(re.findall(r"^- (\S+)", listed.group(1), re.M)) if listed else set()
+    added = [n for n in found if n not in have]
+    if not added:
+        return []
+    lines = "".join(f"- {n}\n" for n in added)
+    if listed:
+        text = text[:listed.end(1)] + lines + text[listed.end(1):]
+    else:
+        text = text.rstrip("\n") + "\nforce_active:\n" + lines
+    (config / "config.yml").write_text(text, encoding="utf-8")
+    return added
+
+
 def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
     """A REL module decomp-toolkit can't analyse is left out (its code isn't decompiled; the game keeps the original
     module): Mario Party 6's m433Dll refers to an address the program doesn't have ("Failed to locate DOL section"),
@@ -841,7 +981,8 @@ def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
         return None
     cfg = root / "config" / game_id / "config.yml"
     text = cfg.read_text(encoding="utf-8")
-    blocks = {b.group(1): b for b in re.finditer(r"^- object: [^\n]*/(\w+)\.rel\n(?:  [^\n]*\n)*", text, re.M)}
+    blocks = {b.group(1): b for b in re.finditer(r"^- object: [^\n]*/(\w+)\.rel(?:\.lz:nlzss)?\n(?:  [^\n]*\n)*", text,
+                                                 re.M | re.I)}  # (a compressed one too: disc_modules)
     if m.group(1) not in blocks:
         return None
     names = [m.group(1)]
@@ -933,13 +1074,16 @@ write_asm: true
             break
         if _name_entry(root, gid, info["dol"]):
             log("the program's entry point is __start (CodeWarrior links from it)")
-        elif (hint := _overlap_hint(root, gid, tail, info["dol"])):
+        elif (hint := _overlap_hint(root, gid, tail)):
             log(f"code at {hint} is hand-written, with branch targets of its own: analysing again")
+        elif (named := _standard_module_sections(root, gid)):
+            log(f"named module sections as CodeWarrior does ({', '.join(named[:4])}{', ...' if len(named) > 4 else ''}): "
+                "analysing again")
         elif (renamed := _unique_sections(root, gid)):
             log(f"the program has sections of its own (named {', '.join(renamed)} here): analysing again")
-        elif (named := _standard_module_sections(root, gid)):
-            log(f"named module sections decomp-toolkit couldn't ({', '.join(named[:4])}{', ...' if len(named) > 4 else ''}): "
-                "analysing again")
+        elif (blocked := _block_relocation(root, gid, info["dol"], tail)):
+            log(f"decomp-toolkit took a word of the program's data at {blocked} for an address (it runs across a "
+                "symbol's start): blocked, as the community's decomps do, analysing again")
         elif (declared := _declare_function(root, gid, info["dol"], tail)):
             log(f"the program's exception table has a function decomp-toolkit's analysis stopped short of (a zeroed "
                 f"word inside its code): declared {declared[0]} ({declared[1]} bytes), analysing again")
@@ -951,6 +1095,9 @@ write_asm: true
                 + (f"them without module {need.group(1)}, which isn't among the modules decompdecomp could read"
                    + (" (the disc keeps some compressed)" if packed else "") if need else "it")
                 + " (the community's decomps of games like this leave such modules out too); the game keeps your copy's")
+        elif (kept := _keep_runtime_entries(root, gid)):
+            log(f"the linker is told to keep the runtime's constructor and destructor table entries ({', '.join(kept)}): "
+                "nothing refers to them, so it left them out and everything after the tables moved")
         elif (newer := _next_linker(compiler, tail)):
             if (diff := differing_files(root, gid, tail)) is not None and (closest is None or len(diff) < closest[0]):
                 closest = (len(diff), compiler)
@@ -989,7 +1136,7 @@ write_asm: true
         path = config / "splits.txt" if module is None else config / "rels" / module / "splits.txt"
         if module not in splits:
             splits[module] = path.read_text(encoding="utf-8").rstrip("\n") + "\n"
-        name = f"auto/text_{start:08X}.c" if module is None else f"auto/{module}/text_{start:08X}.c"
+        name = _source_name(module, section, start)
         sources.append(name)
         splits[module] += f"\n{name}:\n\t{section:<11} start:0x{start:08X} end:0x{end:08X}\n"
         src = root / "src" / name
