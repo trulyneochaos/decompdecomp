@@ -436,7 +436,7 @@ class GameCube(Console):
         manifest = fp.manifest or {}
         return scratch.file_ranges(fp.root, manifest["version"], fp.src_dir()) if _from_scratch(manifest) else {}
 
-    own_tools = frozenset({"search_flags"})  # (CodeWarrior's flags per source file: mwflags.py)
+    own_tools = frozenset({"redraft", "search_flags"})  # (drafts follow the headers: forkengine's m2c drafts)
 
     def file_flags(self, fp, source: str) -> list[str] | None:
         """A source file's own CodeWarrior flags, its Object(...)'s extra_cflags in configure.py, in a project made

@@ -10,7 +10,7 @@ from pathlib import Path
 
 import pytest
 
-from decompnet import consoles, toolchains
+from decompnet import consoles, seeds, toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.forks import csource
 
@@ -105,6 +105,32 @@ def test_search_flags_finds_the_files_flags(demo):
         GC.flag_variants([], net.forks.get(slug)[1], unit.source, "-o /tmp/x")
     assert GC.flag_variants([], net.forks.get(slug)[1], unit.source, "-inline deferred -O4,s")[1] == [
         "-inline deferred", "-O4,s"]
+
+
+@pytest.mark.skipif(not seeds.available(), reason="m2c isn't installed")
+def test_drafts_follow_the_headers_and_redraft(demo):
+    net, slug, symbols = demo
+    proj, fp, cfg = net.forks.get(slug)
+    name = _name(net, slug, symbols, "entity_update_physics")
+    fn = net.store.one("SELECT * FROM functions WHERE project_id=? AND name=?", proj["id"], name)
+    unit = fp.unit(fn["unit"])
+    before = net.forks._m2c_plan(fp, cfg, fn, unit)
+    assert before is not None and net.forks.can_draft(net.project_row(slug))
+    header = fp.root / "include" / "common.h"
+    text = header.read_text(encoding="utf-8")
+    header.write_text(text.replace("#endif", f"typedef struct Entity {{ f32 x, y, vx, vy; }} Entity;\n"
+                                             f"void {name}(Entity *e);\n#endif"), encoding="utf-8")
+    try:
+        after = net.forks._m2c_plan(fp, cfg, fn, unit)
+        assert after[0] != before[0] and "Entity" in after[1]
+        assert fn["id"] in net.forks.stale_drafts(net.project_row(slug))
+        draft = net.forks.background_draft(net.project_row(slug), net.store.one("SELECT * FROM functions WHERE id=?",
+                                                                                fn["id"]))
+        assert draft and "Entity" in draft, draft
+        said = net.forks.redraft(slug, name, "typedef struct Thing { s32 hp; } Thing;")
+        assert "m2c's draft" in said and name in said
+    finally:
+        header.write_text(text, encoding="utf-8")
 
 
 def test_reimport_analyses_again_and_keeps_the_work(demo):

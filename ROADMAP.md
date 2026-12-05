@@ -27,7 +27,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Judge | link · compare | link · compare | link · compare | link · compare | objdiff | link · compare | link · compare | objdiff | objdiff | objdiff | objdiff | objdiff |
 | Machine drafts (m2c, Ghidra for x86) | ✓ | ✓ | ✓ | — | ✓ Ghidra | ✓ | ✓ (m2c `gba-gcc-c`) | ✓ | ✓ Ghidra | ✓ Ghidra | — (no assembly to read) | by architecture |
 | Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | twins only (no drafts yet) | ✓ dtk-template (m2c drafts) |
-| Drafts follow the header, made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | — | ✓ Ghidra's | ✓ Ghidra's | — | — |
+| Drafts follow the header, made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | ✓ (m2c from dtk's assembly with the headers' declarations it uses; `redraft`) | ✓ Ghidra's | ✓ Ghidra's | — | — |
 | C++ methods drafted as `Class::method` | — | — | ✓ | — | — | ✓ | — | — | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — | — |
 | Twins: free matches from identical code | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (ran; no pairs in demo) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Permuter on near misses | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -669,13 +669,12 @@ its versions (`Console.kit_compilers`), as Windows PC does for Visual C++ throug
 PC got these first; these are the columns still short. In progress this round: a DS autopilot that says why it has
 no drafts, and the DS latest/best attempt switch (PR #254). The rest:
 
-- **Drafts in project mode** (`app/drafts.py`, `app/forkengine.py`). The background drafter starts only for a ROM
-  project or a console whose `own_drafts` is set (PC), and `redraft` refuses a project-mode console that isn't PC: a
-  GameCube or Wii m2c draft is made once and never follows the headers, and DS has no draft at all, because
-  `forks/drafts.py` looks for assembly in the project tree and a ds-decomp project keeps only delinked objects. Make
-  the drafter cache and remake m2c drafts when a header changes, let `redraft` pass an agent's declarations to m2c
-  (`seeds.generate_from_asm`), and for DS read the unit's target object (`ForkProject.unit(...).target`) or write a
-  temporary `.s` for m2c. The DS autopilot's "no drafts" guard is in progress this round.
+- **Drafts on DS** (`app/drafts.py`, `app/forkengine.py`). GameCube and Wii drafts follow the headers now
+  (`ForkEngine._m2c_plan`: the declarations of the project's headers a function's assembly uses, the key the drafter
+  remakes it by, and `redraft`); DS has no draft at all, because `forks/drafts.py` looks for assembly in the project
+  tree and a ds-decomp project keeps only delinked objects. Read the unit's target object
+  (`ForkProject.unit(...).target`) or write a temporary `.s` for m2c, and the same plan works. The DS autopilot's "no
+  drafts" guard is in progress this round.
 
 - **C++ methods as `Class::method` on GameCube, Wii and DS.** The rewrite is `Arch.method_draft`, which only x86 has
   (`arch/x86.py`), and the class reader is MIPS and x86 (`classes.py`); both need the PowerPC/ARM readers in "C++

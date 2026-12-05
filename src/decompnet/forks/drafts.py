@@ -49,23 +49,48 @@ def _block(text: str, symbol: str) -> str:
     return m.group(0) if m else text
 
 
-def draft(root: Path, platform: str, unit_name: str, symbol: str, source_path: str | None,
-          compiler_hint: str = "", timeout: float = 30, valid: bool = False) -> str | None:
-    """m2c's draft of one function; `valid`: in a form that compiles (m2c's macros for what it couldn't tell, which
-    from-scratch projects define in common.h)."""
-    target = consoles.get(platform).m2c_target(compiler_hint)
-    if not target or toolchains.installed("m2c") is None:
-        return None
+_ASM_CACHE: dict[tuple, str] = {}  # (path, mtime) -> its text: a dtk unit's assembly holds all its functions
+
+
+def function_asm(root: Path, unit_name: str, symbol: str, source_path: str | None) -> str | None:
+    """The assembly m2c drafts `symbol` from (one function's block of a dtk unit's file), or None."""
     src = root / source_path if source_path else None
     source_text = src.read_text(errors="replace", encoding="utf-8") if src and src.exists() else None
     asm = find_asm(root, unit_name, symbol, source_text)
-    lang = "c++" if source_path and Path(source_path).suffix.lower() in (".cpp", ".cc", ".cxx", ".cp") else "c"
     if asm is None:
         return None
-    text = asm.read_text(errors="replace", encoding="utf-8")
+    try:
+        key = (str(asm), asm.stat().st_mtime_ns)
+    except OSError:
+        return None
+    if key not in _ASM_CACHE:
+        if len(_ASM_CACHE) > 64:
+            _ASM_CACHE.clear()
+        _ASM_CACHE[key] = asm.read_text(errors="replace", encoding="utf-8")
+    text = _ASM_CACHE[key]
     if len(text) > MAX_ASM or ".fn " in text:
         text = _block(text, symbol)
-    return seeds.run_m2c(text, symbol, f"{target}-{lang}", timeout=timeout, valid=valid)
+    return text
+
+
+def language(source_path: str | None) -> str:
+    return "c++" if source_path and Path(source_path).suffix.lower() in (".cpp", ".cc", ".cxx", ".cp") else "c"
+
+
+def draft(root: Path, platform: str, unit_name: str, symbol: str, source_path: str | None,
+          compiler_hint: str = "", timeout: float = 30, valid: bool = False, context: str = "",
+          strict: bool = False) -> str | None:
+    """m2c's draft of one function; `valid`: in a form that compiles (m2c's macros for what it couldn't tell, which
+    from-scratch projects define in common.h); `context`: the declarations it's drafted with (the project's headers'
+    that its assembly uses: forkengine's _m2c_plan); `strict`: a context m2c can't read raises seeds.DraftError."""
+    target = consoles.get(platform).m2c_target(compiler_hint)
+    if not target or toolchains.installed("m2c") is None:
+        return None
+    text = function_asm(root, unit_name, symbol, source_path)
+    if text is None:
+        return None
+    return seeds.run_m2c(text, symbol, f"{target}-{language(source_path)}", context, timeout=timeout, valid=valid,
+                         strict=strict)
 
 
 def add_m2c_macros(header: Path) -> bool:

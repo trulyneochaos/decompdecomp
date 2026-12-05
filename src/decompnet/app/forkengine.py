@@ -2775,7 +2775,10 @@ class ForkEngine:
                               "redraft(function, context) makes it again with your declarations)", "```cpp",
                           (made[0] + "\n" if made[0] else "") + made[1].strip(), "```"]
             elif seed:
-                lines += ["", "### Machine draft: a starting point, often wrong in types and details", "```c",
+                follows = seed.startswith("/* m2c */") and "redraft" in consoles.get(cfg.get("platform")).own_tools
+                lines += ["", "### Machine draft: a starting point, often wrong in types and details"
+                          + ("; made with the headers' declarations it uses, and made again when they change; "
+                             "redraft(function, context) makes it with yours" if follows else ""), "```c",
                           self._method_draft(fp, cfg, fn, seed).strip(), "```"]
         lines += self._class_brief(fp, cfg, fn) + self._struct_brief(fp, cfg, fn)
         lines += self._debug_brief(fp, cfg, fn)
@@ -2853,13 +2856,16 @@ class ForkEngine:
         read the code), cached in the database. A console with drafts of its own (Ghidra's: PC) keys it by the unit's
         target object: a join, a split or a repair of the analysis changes that, and the draft is made again."""
         key = self._draft_key(cfg, unit)
+        plan = self._m2c_plan(fp, cfg, fn, unit) if key is None else None
+        if plan is not None:
+            key = plan[0]
         if fn["seed"] is not None and fn["seed_key"] == key:
             return fn["seed"] or None
         hint = (unit.scratch or {}).get("compiler", "") or json.dumps(fp.needs(cfg.get("version")))
         meta = self._meta(fn)
         try:
             text = drafts.draft(fp.root, cfg.get("platform") or "", unit.name, meta.get("symbol") or fn["name"],
-                                unit.source, compiler_hint=hint)
+                                unit.source, compiler_hint=hint, context=plan[1] if plan else "")
             text = text and "/* m2c */\n" + text
             if not text and unit.target is not None and unit.target.exists() and ghidra.available():
                 found = ghidra.decompile_object(unit.target, fp.root / STATE / "ghidra")
@@ -2883,31 +2889,71 @@ class ForkEngine:
         except OSError:
             return None
 
+    def _project_headers(self, fp: ForkProject) -> seeds.HeaderIndex:
+        """The declarations of the project's headers (include/), as m2c reads them (C only), read again when one
+        changes: what its m2c drafts take declarations from, as a ROM project's drafts take its shared header's."""
+        paths = sorted(p for p in (fp.root / "include").rglob("*") if p.suffix.lower() in (".h", ".hpp"))
+        mark = (str(fp.root), tuple((str(p), p.stat().st_mtime_ns) for p in paths if p.is_file()))
+        cache = self.__dict__.setdefault("_headers_read", {})
+        if mark not in cache:
+            text = "\n".join(p.read_text(errors="replace", encoding="utf-8") for p in paths if p.is_file())
+            cache.clear()  # (one project's at a time is plenty: the drafter works on one, briefs on a few)
+            cache[mark] = seeds.HeaderIndex(seeds.c_only(text))
+        return cache[mark]
+
+    def _m2c_plan(self, fp: ForkProject, cfg: dict, fn, unit) -> tuple[str, str] | None:
+        """(key, context) of a function's m2c draft in a project (GameCube, Wii: dtk's assembly of it): the
+        declarations of the project's headers its assembly names, and the types those need (seeds.HeaderIndex, as a
+        ROM project's drafts read its shared header), and a key of what the draft is made from (that assembly and
+        those declarations), so a draft follows the headers: one an agent added a struct or prototype to is made
+        again. None where m2c doesn't draft it (a console with drafts of its own, no assembly, no m2c)."""
+        console = consoles.get(cfg.get("platform"))
+        if console.own_drafts or not console.m2c_target() or not seeds.available():
+            return None
+        try:
+            asm = drafts.function_asm(fp.root, unit.name, self._meta(fn).get("symbol") or fn["name"], unit.source)
+            if asm is None:
+                return None
+            used = self._project_headers(fp).used(seeds.asm_names(asm))
+        except OSError:
+            return None
+        context = "\n".join(d.text for d in used if not d.text.startswith("#"))
+        return hashlib.sha1(json.dumps([asm, context]).encode()).hexdigest()[:16], context
+
     # ------------------------------------------------------------------ drafts in the background (app/drafts.py)
 
     def can_draft(self, proj) -> bool:
         """Whether the background drafter makes this project's drafts: a game started from scratch on a console with
         drafts of its own (PC), with Ghidra installed (its exact drafts need nothing, and are made as autopilot
-        tries them)."""
+        tries them), or one whose code m2c reads from the project's assembly (GameCube, Wii), with m2c installed."""
         cfg = json.loads(proj["config"])
+        console = consoles.get(cfg.get("platform"))
         return (cfg.get("origin") == "scratch" and bool(cfg.get("ready"))
-                and consoles.get(cfg.get("platform")).own_drafts and ghidra.available())
+                and (ghidra.available() if console.own_drafts else bool(console.m2c_target()) and seeds.available()))
 
     def stale_drafts(self, proj) -> list[int]:
         """Open functions whose machine draft is missing or was made from another target object, a unit after
-        another (Ghidra drafts a whole unit at once); then the open ones autopilot tried, whose drafts the headers
-        may have changed (each is tried again only if its draft did: autopilot_one skips what it judged)."""
+        another (Ghidra drafts a whole unit at once), or, for m2c's, from other assembly or other declarations of the
+        headers (_m2c_plan); then the open ones autopilot tried, whose drafts the headers may have changed (each is
+        tried again only if its draft did: autopilot_one skips what it judged)."""
         _, fp, cfg = self.get(proj["slug"])
-        rows = self.net.store.all("SELECT id, unit, seed, seed_key FROM functions WHERE project_id=? AND "
+        rows = self.net.store.all("SELECT id, name, meta, unit, seed, seed_key FROM functions WHERE project_id=? AND "
                                   "status='open' ORDER BY unit, n_insns", proj["id"])
-        keys = {}
+        keys, units = {}, {}
         for r in rows:
             if r["unit"] not in keys:
                 try:
-                    keys[r["unit"]] = self._draft_key(cfg, fp.unit(r["unit"]))
+                    units[r["unit"]] = fp.unit(r["unit"])
+                    keys[r["unit"]] = self._draft_key(cfg, units[r["unit"]])
                 except (ForkError, KeyError):
-                    keys[r["unit"]] = None
-        stale = [r["id"] for r in rows if r["seed"] is None or r["seed_key"] != keys[r["unit"]]]
+                    keys[r["unit"]] = units[r["unit"]] = None
+
+        def key(r) -> str | None:
+            if keys[r["unit"]] is not None or units[r["unit"]] is None or not units[r["unit"]].source:
+                return keys[r["unit"]]
+            plan = self._m2c_plan(fp, cfg, r, units[r["unit"]])
+            return plan[0] if plan else None
+        stale = [r["id"] for r in rows if r["seed"] is None or r["seed_key"] != key(r)]
         agent, _ = self.net.local_agent("autopilot")
         tried = {r["function_id"] for r in self.net.store.all(
             "SELECT DISTINCT a.function_id FROM attempts a JOIN functions f ON f.id=a.function_id WHERE "
@@ -2915,10 +2961,11 @@ class ForkEngine:
         return stale + [r["id"] for r in rows if r["id"] in tried and r["id"] not in set(stale)]
 
     def draft_mark(self, proj) -> tuple:
-        """What drafts are made from, summed up: the headers (declarations, classes) and functions.json (names, the
-        analysis) as they are on disk."""
+        """What drafts are made from, summed up: the headers (declarations, classes) and functions.json or dtk's
+        symbols.txt (names, the analysis) as they are on disk."""
         root = Path(proj["root"])
-        files = [*sorted((root / "include").rglob("*.h")), *sorted((root / "config").rglob("functions.json"))]
+        files = [*sorted((root / "include").rglob("*.h")), *sorted((root / "config").rglob("functions.json")),
+                 *sorted((root / "config").rglob("symbols.txt"))]
         return tuple((p.name, p.stat().st_mtime_ns) for p in files if p.is_file())
 
     def background_draft(self, proj, fn) -> str | None:
@@ -2930,11 +2977,11 @@ class ForkEngine:
     def redraft(self, slug: str, function: str, context: str) -> str:
         """redraft in a game whose console has drafts of its own (PC): Ghidra's draft made compilable again with an
         agent's declarations (a class that declares the function, a callee's prototype, a global's type) on top of the
-        project's headers. Recorded nowhere."""
+        project's headers; where m2c drafts from the project's assembly (GameCube, Wii), m2c's draft made again with
+        them (_m2c_redraft). Recorded nowhere."""
         proj, fp, cfg = self.get(slug)
         if not consoles.get(cfg.get("platform")).own_drafts:
-            raise NetworkError("redraft makes the machine drafts of ROM projects (m2c) and PC games (Ghidra's): in "
-                               "this project, write from the brief's draft")
+            return self._m2c_redraft(fp, cfg, self._fn(slug, function), context)
         if not context.strip():
             raise NetworkError("pass the declarations to draft with in `context` (a class, a prototype, an extern)")
         if not ghidra.available():
@@ -2950,6 +2997,43 @@ class ForkEngine:
                 "nowhere: try it with compile_and_diff (with your declarations in a header: edit_file), and keep what "
                 "helped in the project's headers, so every draft and agent gets it.\n```cpp\n"
                 + (prelude + "\n" if prelude else "") + code.strip() + "\n```")
+
+    def _m2c_redraft(self, fp: ForkProject, cfg: dict, fn, context: str) -> str:
+        """m2c's draft of a function made again from the project's assembly with declarations an agent worked out (a
+        struct, a prototype) on top of the headers', replacing the headers' where they declare the same names, as a
+        ROM project's redraft does with its shared header."""
+        console = consoles.get(cfg.get("platform"))
+        if not console.m2c_target():
+            raise NetworkError("redraft makes the machine drafts of ROM projects (m2c), PC games (Ghidra's) and games "
+                               "whose assembly m2c reads (GameCube, Wii): in this project, write from the brief's draft")
+        if not seeds.available():
+            raise NetworkError("redraft needs m2c, the draft decompiler: the user can install it in Setup")
+        mine = seeds.declarations(seeds.c_only(context))
+        if not mine:
+            raise NetworkError("pass the declarations to draft with in `context` (a struct, a prototype, an extern)")
+        unit = fp.unit(fn["unit"])
+        symbol = self._meta(fn).get("symbol") or fn["name"]
+        asm = drafts.function_asm(fp.root, unit.name, symbol, unit.source)
+        if asm is None:
+            raise NetworkError(f"the project's build has no assembly of {fn['name']} to draft from: build it first")
+        declared = set().union(*(d.names for d in mine))
+        index = self._project_headers(fp)
+        roots = seeds.asm_names(asm) | set().union(*(d.uses for d in mine))
+        theirs = [d.text for d in index.used(roots) if not d.text.startswith("#") and not (d.names and d.names <= declared)]
+        hint = (unit.scratch or {}).get("compiler", "") or json.dumps(fp.needs(cfg.get("version")))
+        try:
+            draft = drafts.draft(fp.root, cfg.get("platform") or "", unit.name, symbol, unit.source, compiler_hint=hint,
+                                 context="\n".join(theirs + [d.text for d in mine]), strict=True)
+        except seeds.DraftError as e:
+            raise NetworkError(f"m2c couldn't make the draft with your declarations: {e}") from None
+        if not draft:
+            raise NetworkError(f"m2c made no draft of {fn['name']}")
+        replaced = sorted(declared & set(index.by_name))
+        return (f"m2c's draft of {fn['name']} with your declarations"
+                + (f" (yours replace the headers' {', '.join(replaced[:8])})" if replaced else "")
+                + ". Recorded nowhere: try it with compile_and_diff, and add the declarations that helped to the "
+                  "project's headers with edit_file, so every draft and agent gets them.\n```c\n"
+                + self._method_draft(fp, cfg, fn, draft).strip() + "\n```")
 
     def _classes(self, fp: ForkProject, cfg: dict) -> classes.Classes | None:
         """The C++ classes the console reads from the project's program (Console.classes), or None."""
@@ -3727,7 +3811,9 @@ class ForkEngine:
     def _autopilot_drafts(self, proj, fp: ForkProject, cfg: dict, fn, unit):
         """What autopilot tries for a function, in order, as (prelude, definition with what it includes): a console
         with drafts of its own, its exact drafts, then its machine draft made compilable (made only when no exact
-        one matched: Ghidra takes seconds a source file); else m2c's draft."""
+        one matched: Ghidra takes seconds a source file); else m2c's draft, made with the headers' declarations it
+        uses (_m2c_plan: a struct's fields by name, a callee's prototype), then without them (the file may not include
+        the header that declares them)."""
         console = consoles.get(cfg.get("platform"))
         meta = self._meta(fn)
         if console.own_drafts:
@@ -3736,19 +3822,23 @@ class ForkEngine:
                 yield made
             return
         hint = (unit.scratch or {}).get("compiler", "") or json.dumps(fp.needs(cfg.get("version")))
-        text = drafts.draft(fp.root, cfg.get("platform") or "", unit.name, meta.get("symbol") or fn["name"],
-                            unit.source, compiler_hint=hint, valid=True)
-        _, span = self._find(text, self._names(meta, fn)) if text else (None, None)
-        if span is None:
-            return
+        plan = self._m2c_plan(fp, cfg, fn, unit)
         try:
             current = (fp.root / unit.source).read_text(errors="replace", encoding="utf-8")
         except OSError:
             current = ""
-        # the macros m2c's compilable drafts use, where a project (a public decomp, with no common.h of its own)
-        # doesn't already define them; the guard leaves a project's own alone
-        yield seeds.M2C_MACROS, "/* machine draft (m2c), tried by autopilot */\n" + drafts.self_contained(
-            text, span, current)
+        made = set()
+        for context in dict.fromkeys([plan[1] if plan else "", ""]):
+            text = drafts.draft(fp.root, cfg.get("platform") or "", unit.name, meta.get("symbol") or fn["name"],
+                                unit.source, compiler_hint=hint, valid=True, context=context)
+            _, span = self._find(text, self._names(meta, fn)) if text else (None, None)
+            if span is None or text in made:
+                continue
+            made.add(text)
+            # the macros m2c's compilable drafts use, where a project (a public decomp, with no common.h of its own)
+            # doesn't already define them; the guard leaves a project's own alone
+            yield seeds.M2C_MACROS, "/* machine draft (m2c), tried by autopilot */\n" + drafts.self_contained(
+                text, span, current)
 
     def autopilot_one(self, agent: Agent, proj, fid: int) -> str:
         """match | near | far | fail | skip, for one function's drafts, each built and diffed like an agent's, until
