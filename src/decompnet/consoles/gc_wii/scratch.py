@@ -884,6 +884,40 @@ def _code_units(root: Path, game_id: str) -> list[tuple[str | None, int, int, st
     return sorted(out, key=lambda u: (u[0] or "", u[1]))
 
 
+# CodeWarrior's runtime puts three entries in the program's constructor and destructor tables (__init_cpp_exceptions.cpp
+# and global_destructor_chain.c): nothing refers to them, so CodeWarrior's linker strips them from a link of the split
+# objects unless it's told to keep them. The tables then come out short and every section after them moves: a Wii
+# game's .ctors was 0x20 bytes short and its main.dol differed; another's 758 modules all differed, their references
+# into the program off by the same 0x20.
+RUNTIME_TABLE_ENTRIES = ("__init_cpp_exceptions_reference", "__fini_cpp_exceptions_reference",
+                         "__destroy_global_chain_reference")
+
+
+def _keep_runtime_entries(root: Path, game_id: str) -> list[str]:
+    """Have the link keep the runtime's constructor and destructor table entries the program has (config.yml's
+    force_active, which dtk writes into the linker script's FORCEACTIVE, as the community's decomps do). Returns the
+    names added; [] when there's none to add."""
+    config = root / "config" / game_id
+    try:
+        symbols = (config / "symbols.txt").read_text(encoding="utf-8")
+        text = (config / "config.yml").read_text(encoding="utf-8")
+    except OSError:
+        return []
+    found = [n for n in RUNTIME_TABLE_ENTRIES if re.search(rf"^{re.escape(n)} = \.[cd]tors:", symbols, re.M)]
+    listed = re.search(r"^force_active:\n((?:- \S+\n?)*)", text, re.M)
+    have = set(re.findall(r"^- (\S+)", listed.group(1), re.M)) if listed else set()
+    added = [n for n in found if n not in have]
+    if not added:
+        return []
+    lines = "".join(f"- {n}\n" for n in added)
+    if listed:
+        text = text[:listed.end(1)] + lines + text[listed.end(1):]
+    else:
+        text = text.rstrip("\n") + "\nforce_active:\n" + lines
+    (config / "config.yml").write_text(text, encoding="utf-8")
+    return added
+
+
 def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
     """A REL module decomp-toolkit can't analyse is left out (its code isn't decompiled; the game keeps the original
     module): Mario Party 6's m433Dll refers to an address the program doesn't have ("Failed to locate DOL section"),
@@ -1009,6 +1043,9 @@ write_asm: true
                 + (f"them without module {need.group(1)}, which isn't among the modules decompdecomp could read"
                    + (" (the disc keeps some compressed)" if packed else "") if need else "it")
                 + " (the community's decomps of games like this leave such modules out too); the game keeps your copy's")
+        elif (kept := _keep_runtime_entries(root, gid)):
+            log(f"the linker is told to keep the runtime's constructor and destructor table entries ({', '.join(kept)}): "
+                "nothing refers to them, so it left them out and everything after the tables moved")
         elif (newer := _next_linker(compiler, tail)):
             if (diff := differing_files(root, gid, tail)) is not None and (closest is None or len(diff) < closest[0]):
                 closest = (len(diff), compiler)

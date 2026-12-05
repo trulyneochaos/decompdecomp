@@ -619,3 +619,35 @@ def test_a_relocation_dtk_found_in_strings_is_blocked(tmp_path, monkeypatch):
     assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED.replace("0x805668DE", "0x805668E0")) is None
     module = UNALIGNED.replace("(module ID 0)", "(module d_a_bg ID 3)")
     assert scratch._block_relocation(tmp_path, "RMGE01", b"", module) is None
+
+
+def test_the_runtimes_table_entries_are_kept_by_the_link(tmp_path):
+    """CodeWarrior's linker stripped the runtime's constructor and destructor table entries from a Wii game's split
+    objects (nothing refers to them): its .ctors came out 0x20 short and its main.dol differed. Kept through
+    config.yml's force_active (the linker script's FORCEACTIVE), it rebuilt byte for byte. Only the entries the
+    program has, once, after a list the config has already."""
+    from decompnet.consoles.gc_wii.scratch import _keep_runtime_entries
+
+    config = tmp_path / "config" / "RMGE01"
+    config.mkdir(parents=True)
+    (config / "symbols.txt").write_text(
+        "__init_cpp_exceptions_reference = .ctors:0x8052D280; // type:object size:0x4 scope:global\n"
+        "_ctors = .ctors:0x8052D280; // type:label scope:global data:4byte\n"
+        "__destroy_global_chain_reference = .dtors:0x8052DEE0; // type:object size:0x4 scope:global\n"
+        "__fini_cpp_exceptions_reference = .dtors:0x8052DEE4; // type:object size:0x4 scope:global\n",
+        encoding="utf-8")
+    (config / "config.yml").write_text("object_base: orig/RMGE01\nobject: sys/main.dol\n", encoding="utf-8")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == [
+        "__init_cpp_exceptions_reference", "__fini_cpp_exceptions_reference", "__destroy_global_chain_reference"]
+    assert (config / "config.yml").read_text(encoding="utf-8").endswith(
+        "force_active:\n- __init_cpp_exceptions_reference\n- __fini_cpp_exceptions_reference\n"
+        "- __destroy_global_chain_reference\n")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == []  # said once: no loop
+
+    (config / "symbols.txt").write_text(
+        "__init_cpp_exceptions_reference = .ctors:0x80300000; // type:object size:0x4 scope:global\n", encoding="utf-8")
+    (config / "config.yml").write_text("object: sys/main.dol\nforce_active:\n- _MetroTRK_Has_Framing\nmodules:\n"
+                                       "- object: files/a.rel\n  hash: 0\n", encoding="utf-8")
+    assert _keep_runtime_entries(tmp_path, "RMGE01") == ["__init_cpp_exceptions_reference"]
+    assert "force_active:\n- _MetroTRK_Has_Framing\n- __init_cpp_exceptions_reference\nmodules:\n" in \
+        (config / "config.yml").read_text(encoding="utf-8")
