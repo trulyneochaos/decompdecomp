@@ -2,6 +2,7 @@
 files in the right library with the settings its neighbours use, or a new library made like a sibling module's."""
 
 import struct
+from pathlib import Path
 
 from decompnet.forks import dtksplits
 
@@ -341,3 +342,70 @@ def test_code_units_and_file_ranges_include_renamed_text_sections(tmp_path):
         "src/auto/text_80005E40.c": [(0x80005E40, 0x80005E80)],
         "src/auto/text_80100000.c": [(0x80100000, 0x80100020)],
     }
+
+
+def test_the_entry_point_is_named_in_a_renamed_code_section(tmp_path):
+    """#316: the entry point may sit in .init0 or .text3 once _unique_sections renamed a duplicate."""
+    from decompnet.consoles.gc_wii.scratch import DOL_ENTRY_AT, _name_entry
+
+    for section in (".init0", ".text3"):
+        config = tmp_path / section / "config" / "GABC01"
+        config.mkdir(parents=True)
+        (config / "symbols.txt").write_text(f"fn_80003100 = {section}:0x80003100; // type:function size:0x10\n",
+                                            encoding="utf-8")
+        dol = bytearray(0x100)
+        struct.pack_into(">I", dol, DOL_ENTRY_AT, 0x80003100)
+        assert _name_entry(tmp_path / section, "GABC01", bytes(dol))
+        assert (config / "symbols.txt").read_text(encoding="utf-8").startswith(f"__start = {section}:0x80003100;")
+
+
+def _overlap_project(tmp_path, symbols: str) -> Path:
+    config = tmp_path / "config" / "GABC01"
+    config.mkdir(parents=True, exist_ok=True)
+    (config / "splits.txt").write_text("Sections:\n\t.init       type:code align:4\n\textab       type:rodata align:4\n"
+                                       "\textabindex  type:rodata align:4\n\t.text3      type:code align:4\n",
+                                       encoding="utf-8")
+    (config / "symbols.txt").write_text(symbols, encoding="utf-8")
+    return config
+
+
+TAIL = "Failed: While loading object 'main.dol'\n\nCaused by:\n    Overlapping functions 3:0x80057968-3:0x8005937C -> 3:0x80057970\n"
+
+
+def test_overlap_hint_updates_an_existing_function_and_replaces_a_label(tmp_path):
+    """The function at A gets its end at C (its size line updated in place, even when the old size starts with the new
+    one: size:0x80 isn't size:0x8); a label at A is replaced by the function."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    config = _overlap_project(tmp_path, "fn_80057968 = .text3:0x80057968; // type:function size:0x80 scope:global\n")
+    assert _overlap_hint(tmp_path, "GABC01", TAIL) == "0x80057968"
+    assert (config / "symbols.txt").read_text(encoding="utf-8") == \
+        "fn_80057968 = .text3:0x80057968; // type:function size:0x8 scope:global\n"
+    config = _overlap_project(tmp_path, "lbl_80057968 = .text3:0x80057968; // type:label scope:local\n")
+    assert _overlap_hint(tmp_path, "GABC01", TAIL) == "0x80057968"
+    assert (config / "symbols.txt").read_text(encoding="utf-8") == \
+        "fn_80057968 = .text3:0x80057968; // type:function size:0x8\n"
+
+
+def test_a_modules_overlap_goes_in_its_own_symbols(tmp_path):
+    """A REL module's overlap (its section 1 is its .text, its addresses offsets in it) is said in the module's own
+    symbols.txt, with its own section's name, never in the program's; a module the config doesn't list gets nothing."""
+    from decompnet.consoles.gc_wii.scratch import _overlap_hint
+
+    config = _overlap_project(tmp_path, "")
+    module = config / "rels" / "m400Dll"
+    module.mkdir(parents=True)
+    (module / "splits.txt").write_text("Sections:\n\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
+                                       "\t.data       type:data align:8\n", encoding="utf-8")
+    (config / "config.yml").write_text(
+        "object_base: orig/GABC01\nobject: sys/main.dol\nmodules:\n- object: files/dll/m400Dll.rel\n  hash: 0\n"
+        "  symbols: config/GABC01/rels/m400Dll/symbols.txt\n  splits: config/GABC01/rels/m400Dll/splits.txt\n",
+        encoding="utf-8")
+    tail = ("Failed: While loading REL 'orig/GABC01/game.iso:files/dll/m400Dll.rel'\n\nCaused by:\n"
+            "    Overlapping functions 0:0x00000100-0:0x00000200 -> 0:0x00000140\n")
+    assert _overlap_hint(tmp_path, "GABC01", tail) == "0x00000100"
+    assert (module / "symbols.txt").read_text(encoding="utf-8") == \
+        "fn_00000100 = .text:0x00000100; // type:function size:0x40\n"
+    assert (config / "symbols.txt").read_text(encoding="utf-8") == ""
+    assert _overlap_hint(tmp_path, "GABC01", tail.replace("m400Dll", "m401Dll")) is None
+
