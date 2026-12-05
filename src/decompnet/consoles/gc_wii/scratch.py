@@ -40,7 +40,7 @@ from ... import toolchains
 from ...forks import dtksplits
 from ...forks.project import ForkError, ForkProject
 from ...limits import capped
-from . import GAMECUBE, WII, sdklib
+from . import GAMECUBE, WII, debuginfo, sdklib
 
 GC_DEFAULT, WII_DEFAULT = GAMECUBE.usual, WII.usual
 REL_EMPTY = "REL/empty.c"
@@ -1168,6 +1168,11 @@ write_asm: true
     else:
         if said:
             log(said)
+    # the game's own linker map, where its disc ships one (or it sits beside the DOL): real names, before any C
+    try:
+        debuginfo.apply(root, gid, debuginfo.map_files(game), log=log)
+    except (OSError, ValueError, ForkError) as e:  # a help: a map that can't be read never fails an import
+        log(f"the game's linker map couldn't be read, so its names aren't used: {e}")
 
     units = _code_units(root, gid)
     sources = []

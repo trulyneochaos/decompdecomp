@@ -9,6 +9,7 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
 - recover.py: dtk's symbols.txt read and changed: function ends and joins agents agree on, the pieces dtk's analysis
   cut off joined back (on Check again, `ANALYSIS`), and a new analysis merged in (Reimport).
 - program.py: the C++ classes and struct layouts of the game's main program (arch/ppc_fields.py).
+- debuginfo.py: the game's own linker map, where its disc ships one: real names and each function's object file.
 - guides/mwcc.md: what agents read about matching CodeWarrior's code.
 
 dtk projects someone published are forked like any public decomp: forks/ reads their layout (forks/dtksplits.py).
@@ -265,13 +266,14 @@ class GameCube(Console):
         self._analyse(net, slug, log)
 
     # what a project made from scratch has had done to its config, in its manifest's "analysis": 1 the pieces of
-    # functions dtk's analysis cut off joined to them (recover.merge_pieces). A project with less gets the rest when
-    # the app starts, or when it's checked again
-    ANALYSIS = 1
+    # functions dtk's analysis cut off joined to them (recover.merge_pieces), 2 the game's own linker map read, where
+    # it ships one (debuginfo.py: real names, and each function's object file in its brief). A project with less gets
+    # the rest when the app starts, or when it's checked again
+    ANALYSIS = 2
 
     def _analyse(self, net, slug: str, log=print) -> None:
         from ...network import NetworkError
-        from . import recover
+        from . import debuginfo, recover
 
         _, fp, cfg = net.forks.get(slug)
         manifest = fp.manifest or {}
@@ -282,6 +284,17 @@ class GameCube(Console):
         read = _reader(fp.root, version)
         joined: dict[str, list[str]] = {}
 
+        def names(fp):  # (a project imported before decompdecomp read maps: the user's copy, where the manifest says)
+            game = fp.root / ((fp.manifest or {}).get("game") or {}).get("path", "")
+            if not game.is_file() or debuginfo.load(fp.root, version):
+                return None
+            try:
+                return debuginfo.apply(fp.root, version, debuginfo.map_files(game), keep=_kept_symbols(net, slug),
+                                       log=log)
+            except (OSError, ValueError) as e:
+                log(f"the game's linker map couldn't be read: {e}")
+                return None
+
         def pieces(fp):  # not into or out of a matched function: its C would no longer be the whole function
             matched = {r["name"] for r in net.store.all("SELECT name FROM functions WHERE project_id=? AND "
                                                         "status='matched'", net.project_row(slug)["id"])}
@@ -291,6 +304,8 @@ class GameCube(Console):
                     "to again" if n else None)
         if level < 1:
             net.forks.reanalyse(slug, pieces, log=log)
+        if level < 2:
+            net.forks.reanalyse(slug, names, log=log)
         agent, _ = net.local_agent("decompdecomp")
         for name, took in joined.items():
             net.joined(name, slug)
@@ -342,6 +357,17 @@ class GameCube(Console):
             raise NetworkError(f"the new analysis failed: {e}") from None
         finally:
             _remove_tree(fresh)
+
+    def debug_of(self, fp, version: str, symbol: str) -> dict | None:
+        """What the game's own linker map says about a function (debuginfo.py), where its disc shipped one."""
+        from . import debuginfo
+
+        return debuginfo.debug_of(fp.root, version, symbol)
+
+    def debug_brief(self, known: dict) -> list[str]:
+        from . import debuginfo
+
+        return debuginfo.brief(known)
 
     def function_extent(self, fp, symbol: str) -> tuple[int, int] | None:
         """(address, size) from dtk's symbols.txt (a module's: the offset in its section), in a project made from

@@ -35,7 +35,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Source splitting (`split_file`) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | ✓ | by project |
 | Pieces of functions joined to their function | — | — | — | — | — | — | — | ✓ (`recover.merge_pieces`: `arch/ppc.py`'s piece rule; agents' joins; the main program's code read, a module's joined by agents) | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
 | Agents' verdict "no C makes this" (3 agents of 2 models: set aside, red in the map) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (pieces joined, SDK code set aside) | ✓ | ✓ | ✓ | ✓ |
+| Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (pieces joined, the game's linker map read, SDK code set aside) | ✓ | ✓ | ✓ | ✓ |
 | Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | ✓ SDK library code from your SDK or another decomp, named; — kernel | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | ✓ (dtk's symbols.txt; agents agree, the rebuild checks) | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | — | the project's own build |
@@ -46,7 +46,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Range checks: a range applies after its neighbours confirm it | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ from scratch: per source file; else the project's build | ✓ over source files | ✓ | ✓ from scratch: per source file; else the project's build | — |
 | C++ classes from the code (`get_class`) | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ the main program (named by CodeWarrior's run-time type information or the vtable's symbol); — REL modules | ✓ (named by RTTI where the program has it) | ✓ (RTTI where the program has it) | — | — |
 | Struct layouts from loads and stores (`guess_struct`) | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ the main program; — REL modules | ✓ | ✓ | — | — |
-| The game's own debug symbols: names, types, prototypes | — | — | ✓ symbol table, STABS, DWARF 1; the compiler of each object file | names (types and prototypes: —) | — | ✓ symbol table, DWARF 1 | — | — | ✓ PDB (Visual C++ 6.0's PDB 2.0, MSF 7.00), linker map, COFF symbols (64-bit games': untested) | — (an XBE has none) | — | — |
+| The game's own debug symbols: names, types, prototypes | — | — | ✓ symbol table, STABS, DWARF 1; the compiler of each object file | names (types and prototypes: —) | — | ✓ symbol table, DWARF 1 | — | names and object files from the game's linker map (on its disc, or beside its DOL); types and prototypes: — | ✓ PDB (Visual C++ 6.0's PDB 2.0, MSF 7.00), linker map, COFF symbols (64-bit games': untested) | — (an XBE has none) | — | — |
 | Twins across your games | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ (between project-mode games; not run on two GameCube games yet) | ✓ (between PC projects) | ✓ (as PC's; not run on two Xbox games yet) | ✓ (between project-mode games; not run on two DS games yet) | — |
 | Named Claude accounts, assigned per helper; recorded usage per account | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Shared knowledge (two models agree) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -83,6 +83,8 @@ Where to start on a gap:
   ROM; the reader is the part to write. x86 and PowerPC have theirs (`arch/x86_fields.py`, `arch/ppc_fields.py`): PC,
   GameCube and Wii classes and struct layouts come from them (`Console.classes`, `Console.structs`); an ARM reader
   (`arch/arm.py`'s `Arch.field_accesses`) would give DS the same through those parts.
+- **GameCube and Wii debug types.** The linker map gives names and object files; types and prototypes need the DWARF
+  1.1 a development build's ELF keeps (`dtk dwarf dump` reads it), which retail discs rarely ship.
 - **Xbox** shares the Windows PC column's code (`consoles/xbox/` only makes the program); a gap there is usually
   a PC gap.
 - **Windows PC**: autopilot's Ghidra drafts compile, but rarely match beyond the tiny shapes exact drafts cover:
@@ -705,11 +707,11 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   (known-library signatures or a hash list, `Console.library_candidate`, `kits/` for SDKs), and DS's `svc` numbers
   named as PS2's syscalls are (`consoles/ps2/syscalls.py`).
 
-- **The game's own debug symbols on N64, PS1, GameCube, Wii and DS** (`Console.debug_info`/`debug_of`,
-  `consoles/ps2/debuginfo.py`, `consoles/pc/debuginfo.py`). PS2 reads STABS/DWARF 1 and PC its PDB, map and COFF
-  symbols; these consoles return nothing. Start with a map or SYM file the user's copy has (the common retail
-  formats carry none), then the DWARF a full ELF or development build keeps, and give the function's brief its
-  prototype and types through `debug_brief`.
+- **The game's own debug symbols on N64, PS1 and DS** (`Console.debug_info`/`debug_of`,
+  `consoles/ps2/debuginfo.py`, `consoles/pc/debuginfo.py`, `consoles/gc_wii/debuginfo.py`). PS2 reads STABS/DWARF 1,
+  PC its PDB, map and COFF symbols, GameCube and Wii the CodeWarrior linker map a disc ships; these consoles return
+  nothing. Start with a map or SYM file the user's copy has (the common retail formats carry none), then the DWARF a
+  full ELF or development build keeps, and give the function's brief its prototype and types through `debug_brief`.
 
 - **Saved best attempts in a new copy (project-mode games)** (`app/saves.py`, `_save_best` and `_judge_saved`). A
   project's save writes each open function's closest attempt, but restoring a save judges the matches and leaves

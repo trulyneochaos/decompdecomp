@@ -5,7 +5,8 @@ standard DOL layout, like GameCube games.
 
 CodeWarrior is proprietary: this needs the `mwcc` toolchain (decompnet toolchain install mwcc --accept-license).
 
-    uv run python projects/demo-gc/build.py    ->  build/main.dol (+ build/demoq_gc.elf with symbols)
+    uv run python projects/demo-gc/build.py    ->  build/main.dol (+ build/demoq_gc.elf with symbols,
+    and build/map/demoq_gc.map, the linker's map, as some games ship theirs: apart, so the demo imports without it)
 """
 
 from __future__ import annotations
@@ -76,7 +77,9 @@ def main() -> None:
                     keep.add(sym.name)
     lcf = (HERE / "demo.lcf").read_text().replace("FORCEACTIVE\n{\n}", "FORCEACTIVE\n{\n" + "".join(f"    {n}\n" for n in sorted(keep)) + "}")
     (BUILD / "demo.lcf").write_text(lcf)
-    run([*wibo, mw.with_name("mwldeppc.exe"), "-fp", "hardware", "-nodefaults", "-lcf", "demo.lcf", "-o", "demoq_gc.elf", *objs])
+    (BUILD / "map").mkdir()
+    run([*wibo, mw.with_name("mwldeppc.exe"), "-fp", "hardware", "-nodefaults", "-lcf", "demo.lcf", "-map", "map/demoq_gc.map",
+         "-o", "demoq_gc.elf", *objs])
     run([toolchains.binary("dtk"), "elf2dol", "demoq_gc.elf", "main.dol"])
     write_key(BUILD, BUILD / "main.dol", BUILD / "demoq_gc.elf")
     print(f"built build/main.dol ({(BUILD / 'main.dol').stat().st_size} bytes)")

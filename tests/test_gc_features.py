@@ -134,6 +134,22 @@ def test_drafts_follow_the_headers_and_redraft(demo):
         header.write_text(text, encoding="utf-8")
 
 
+def test_the_games_own_map_names_its_functions(demo, tmp_path):
+    """The demo's link wrote CodeWarrior's map (build/map/): beside a copy of the program, the import reads it."""
+    import shutil
+
+    shutil.copy(DEMO / "build" / "main.dol", tmp_path / "main.dol")
+    shutil.copy(DEMO / "build" / "map" / "demoq_gc.map", tmp_path / "demoq_gc.map")
+    net = RomNetwork(tmp_path / "app.db", tmp_path / "ws")  # (the same game in the first app is its first project)
+    slug = net.import_rom(tmp_path / "main.dol", confirmed=True, log=lambda *_: None)
+    names = {r["name"] for r in net.store.all("SELECT name FROM functions WHERE project_id=?",
+                                              net.project_row(slug)["id"])}
+    assert {"abs_s32", "entity_update_physics", "game_tick"} <= names
+    agent = net.local_agent("map-agent")[0]
+    brief = net.forks.claim(agent, slug, "abs_s32")
+    assert "The game's own linker map says" in brief and "game.o" in brief, brief[-2000:]
+
+
 def test_reimport_analyses_again_and_keeps_the_work(demo):
     """An older analysis (a function cut short) and a name given since: Reimport's new analysis puts the function back
     whole, and the name stays at its address."""
