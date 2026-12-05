@@ -3906,7 +3906,7 @@ class ForkEngine:
         extent = console.function_extent(fp, symbol)
         if extent is None:
             raise NetworkError("this project's functions are its own build's: report_boundary works where decompdecomp "
-                               "made the project (a PC game started from scratch)")
+                               "made the project (a game started from scratch)")
         if fn["status"] == "matched":
             raise NetworkError(f"{fn['name']} is matched: its end is proven")
         start, size = extent

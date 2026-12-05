@@ -915,7 +915,7 @@ def test_the_prompt_only_names_the_tools_the_projects_console_offers(tmp_path, m
     net = _game(tmp_path)
     m = agents.Manager(net, tmp_path, URL)
     s = agents.Session("1", "claude", "claude-1", "game", "claude-1", {})
-    for platform, joins in (("gc", False), ("wii", False), ("nds", True), ("pc", True)):
+    for platform, joins in (("ps4", False), ("gc", True), ("wii", True), ("nds", True), ("pc", True)):
         monkeypatch.setattr(net, "overview", lambda slug, p=platform: {
             "kind": "fork", "origin": "scratch", "title": "Game", "platform": p, "platform_name": p})
         assert ("join_functions" in m._prompt(s)) is joins

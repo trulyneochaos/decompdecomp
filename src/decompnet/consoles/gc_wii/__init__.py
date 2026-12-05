@@ -4,6 +4,9 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
 - scratch.py: a dtk-template project for the user's game, from a disc image (ISO, GCM, RVZ, WIA, WBFS, CISO, GCZ)
   or a program (DOL): the game's id, its modules (RELs), the first build that must rebuild it byte for byte. It also
   reads and writes configure.py for each source file's own CodeWarrior version (issue #26).
+- sdklib.py: the SDK's library code in the game, found from the user's SDK or another decomp, set aside and named.
+- recover.py: dtk's symbols.txt read and changed: function ends and joins agents agree on, the pieces dtk's analysis
+  cut off joined back (on Check again, `ANALYSIS`).
 - guides/mwcc.md: what agents read about matching CodeWarrior's code.
 
 dtk projects someone published are forked like any public decomp: forks/ reads their layout (forks/dtksplits.py).
@@ -52,6 +55,38 @@ def _kept_symbols(net, slug: str) -> set[str]:
             meta = {}
         keep.add((meta.get("symbol") if isinstance(meta, dict) else None) or row["name"])
     return keep
+
+
+def _reader(root: Path, version: str):
+    """(module, address, size) -> the game's bytes there: the program's (a DOL), read once; a module's aren't read
+    here yet (b""), so their pieces are left to agents' joins."""
+    from . import scratch, sdklib
+
+    dol = None
+
+    def read(module: str, addr: int, size: int) -> bytes:
+        nonlocal dol
+        if module:
+            return b""
+        if dol is None:
+            dol = scratch.game_dol(root, version) or b""
+        return sdklib.dol_code(dol, addr, size)
+    return read
+
+
+def _symbols_of(net, slug: str, names: set[str]) -> set[str]:
+    """The config's symbols of functions the app knows by `names` (a row's meta says its symbol where it differs)."""
+    proj = net.project_row(slug)
+    out = set(names)
+    for row in net.store.all("SELECT name, meta FROM functions WHERE project_id=?", proj["id"]):
+        if row["name"] in names:
+            try:
+                meta = json.loads(row["meta"]) if row["meta"] else {}
+            except (TypeError, ValueError):
+                meta = {}
+            if isinstance(meta, dict) and meta.get("symbol"):
+                out.add(meta["symbol"])
+    return out
 
 
 def _other_gc_wii_roots(net, own: Path) -> list[Path]:
@@ -204,6 +239,71 @@ class GameCube(Console):
             return "; ".join(s for s in said if s) or None
 
         net.forks.reanalyse(slug, step, log=log)
+        self._analyse(net, slug, log)
+
+    # what a project made from scratch has had done to its config, in its manifest's "analysis": 1 the pieces of
+    # functions dtk's analysis cut off joined to them (recover.merge_pieces). A project with less gets the rest when
+    # the app starts, or when it's checked again
+    ANALYSIS = 1
+
+    def _analyse(self, net, slug: str, log=print) -> None:
+        from ...network import NetworkError
+        from . import recover
+
+        _, fp, cfg = net.forks.get(slug)
+        manifest = fp.manifest or {}
+        level = manifest.get("analysis", 0)
+        if not _from_scratch(manifest) or level >= self.ANALYSIS:
+            return
+        version = manifest["version"]
+        read = _reader(fp.root, version)
+        joined: dict[str, list[str]] = {}
+
+        def pieces(fp):  # not into or out of a matched function: its C would no longer be the whole function
+            matched = {r["name"] for r in net.store.all("SELECT name FROM functions WHERE project_id=? AND "
+                                                        "status='matched'", net.project_row(slug)["id"])}
+            joined.update(recover.merge_pieces(fp.root, version, read, keep=_symbols_of(net, slug, matched), log=log))
+            n = sum(len(v) for v in joined.values())
+            return (f"{n} pieces of functions decomp-toolkit's analysis cut off are part of the function they belong "
+                    "to again" if n else None)
+        if level < 1:
+            net.forks.reanalyse(slug, pieces, log=log)
+        agent, _ = net.local_agent("decompdecomp")
+        for name, took in joined.items():
+            net.joined(name, slug)
+            try:
+                net.add_note(agent, slug, f"decompdecomp joined {', '.join(took)} to this function: it's the whole "
+                                          "function now, not a fragment, whatever older notes say. Worth a try.", name)
+            except NetworkError:  # gone meanwhile, or known by another name
+                pass
+        now = net.forks.get(slug)[1].manifest or {}  # with the rebuild reanalyse wrote
+        (fp.root / ".decomp.wtf.json").write_text(json.dumps({**now, "analysis": self.ANALYSIS}, indent=2),
+                                                 encoding="utf-8")
+
+    def function_extent(self, fp, symbol: str) -> tuple[int, int] | None:
+        """(address, size) from dtk's symbols.txt (a module's: the offset in its section), in a project made from
+        scratch, whose rebuild check stands behind a cut; None in a public decomp's, whose functions are its own."""
+        from . import recover
+
+        manifest = fp.manifest or {}
+        return recover.function_extent(fp.root, manifest["version"], symbol) if _from_scratch(manifest) else None
+
+    def cut_function(self, fp, symbol: str, at: int, keep: set[str], why: str = "") -> str:
+        from . import recover
+
+        version = (fp.manifest or {})["version"]
+        f = recover.find(fp.root, version, symbol)
+        code = _reader(fp.root, version)(f.module, at, f.addr + f.size - at) if f else b""
+        return recover.cut_function(fp.root, version, symbol, at, keep=keep, why=why, code=code or None)
+
+    def join_functions(self, fp, first: str, last: str, keep: set[str], log=print) -> str:
+        from ...forks.project import ForkError
+        from . import recover
+
+        manifest = fp.manifest or {}
+        if not _from_scratch(manifest):
+            raise ForkError("this project's own config says its functions: join them there")
+        return recover.join_functions(fp.root, manifest["version"], first, last, keep=keep)
 
     def identity(self, path: Path) -> str | None:
         """The disc's main program (any disc format; a DOL on its own too): the same game in another disc format is

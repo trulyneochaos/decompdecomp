@@ -33,11 +33,11 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Permuter on near misses | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hand-written assembly set aside | ✓ | ✓ | ✓ | ✓ (`sc` stubs) | — | ✓ | ✓ (`_call_via` helpers, `svc`/`swi` stubs) | ✓ | Visual C++'s exception-handling stubs (64-bit: the funclets its exception data names) | Visual C++'s exception-handling stubs | BIOS call stubs, pieces of functions | MIPS, PowerPC, ARM's BIOS stubs and pieces of functions |
 | Source splitting (`split_file`) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | ✓ | by project |
-| Pieces of functions joined to their function | — | — | — | — | — | — | — | — | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
+| Pieces of functions joined to their function | — | — | — | — | — | — | — | ✓ (`recover.merge_pieces`: `arch/ppc.py`'s piece rule; agents' joins; the main program's code read, a module's joined by agents) | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
 | Agents' verdict "no C makes this" (3 agents of 2 models: set aside, red in the map) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | partly: code no C makes set aside; no new analysis yet | ✓ | ✓ | ✓ | ✓ |
+| Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (pieces joined, SDK code set aside) | ✓ | ✓ | ✓ | ✓ |
 | Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | ✓ SDK library code from your SDK or another decomp, named; — kernel | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
-| Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | — | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
+| Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | ✓ (dtk's symbols.txt; agents agree, the rebuild checks) | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | — | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
 | Flag search (`search_flags`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | — (the project's flags only) | per source file: every Visual C++ flag that changes code, by version (`consoles/pc/clflags.py`), swept or named (`flags=`) | per source file (the PC's catalogue) | — (the project's flags only) | the project's build |
@@ -109,8 +109,8 @@ Where to start on a gap:
 - **Compiler comparison in project mode** needs a source-file trial and an objdiff-backed apply path for each project
   console. The current saved-C comparison panel runs on ROM projects, including GBA and PS3.
 - **Function-end reports** cut MIPS, ARM/Thumb and PPC functions (`engine._cut`) and, in project mode, a console's own
-  (`Console.cut_function`: PC's functions.json). DS and GameCube/Wii projects need theirs, so their agents aren't
-  offered `report_boundary` yet.
+  (`Console.cut_function`: PC's functions.json, GameCube's and Wii's dtk symbols.txt). DS projects need theirs, so
+  their agents aren't offered `report_boundary` yet.
 - **Tidying a ROM project**: its C is the database's, one function at a time, with one shared header per segment
   (`edit_context`), so there's no file to tidy (`app/readable.py`, `_untidy`). The header is the place to start: its
   types and names, then the functions' C that uses them, each still matching.
@@ -499,7 +499,7 @@ Where to start on a gap:
   agents of 2 models say two functions are one the analysis cut, the console joins them (DS: `recover.join_functions`,
   across two source files too), checked as an analysis is (the game rebuilt byte for byte, else taken back), never a
   matched function; a refused join is remembered. Check again only ever joins, so what agents joined stays. A
-  console that can't join yet (GameCube/Wii) isn't offered `join_functions`, and a join is refused before any votes
+  console that can't join yet (PS4) isn't offered `join_functions`, and a join is refused before any votes
   are recorded, so nothing goes into `joins_refused`.
 - **What no C makes is out of agents' way, and progress counts the rest.** On a DS game 159 of 557 open functions
   were pieces of others (ds-decomp's symbols in the middle of functions: a lone epilogue, a register save running on
@@ -696,12 +696,12 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   is `None`: start with per-file flags in dtk's `configure.py` and DS's build config, then `file_flags`/`flag_variants`
   as PC's.
 
-- **Pieces of functions on ROM projects and GameCube/Wii** (`Console.join_functions`, `rom/split.py`,
-  `arch/mips.py`, `arch/ppc.py`). DS (`recover.merge_pieces`) and PC (`scratch.merge_pieces`) join what their
-  analyzers cut, and their agents are offered `join_functions`; N64, PS1, PS2 and GameCube/Wii have neither a piece
-  rule nor a join (GameCube/Wii refuse one before any votes and don't offer the tool), though a saved layout can be
-  joined (`rom/split.join_saved_functions`). Add `Arch.piece` for MIPS and PowerPC, then a ROM project join that
-  keeps the split's layout and rebuilds; GameCube/Wii join in `consoles/gc_wii/scratch.py` as DS's does.
+- **Pieces of functions on ROM projects** (`Console.join_functions`, `rom/split.py`, `arch/mips.py`). DS
+  (`recover.merge_pieces`), PC (`scratch.merge_pieces`) and GameCube and Wii (`consoles/gc_wii/recover.merge_pieces`,
+  `arch/ppc.py`'s piece rule) join what their analyzers cut, and their agents are offered `join_functions`; N64, PS1
+  and PS2 have neither a piece rule nor a join, though a saved layout can be joined
+  (`rom/split.join_saved_functions`). Add a piece rule for MIPS, then a ROM project join that keeps the split's layout
+  and rebuilds.
 
 - **Kernel and SDK library code set aside and named (N64, DS)** (`Console.sets_aside`, `consoles/*/scratch.py`,
   `arch/arm.py`). PC and Xbox set aside the code their compiler and libraries generate; N64 and DS count their SDK's

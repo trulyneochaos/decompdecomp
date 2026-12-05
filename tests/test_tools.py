@@ -1,6 +1,6 @@
 """The tools helpers get are the ones their project's console (or, for a ROM join, its engine) can do (#232): a DS
-helper isn't offered joins it can't make, a GameCube one no function ends or C++ classes, and the API helper's
-schemas say the same as the MCP tool list."""
+helper isn't offered function ends or C++ classes it can't read, a PS4 one no joins, and the API helper's schemas say
+the same as the MCP tool list."""
 
 import json
 
@@ -13,10 +13,11 @@ from decompnet.app.engine import RomNetwork
 
 # platform, project mode (a fork), tools that must be there, tools that must not
 CASES = [
-    ("gc", True, {"claim_function", "file_status", "split_file", "compiler_map"},
-     {"join_functions", "report_boundary", "get_class", "guess_struct", "redraft", "search_flags"}),
-    ("wii", True, {"claim_function", "file_status", "split_file", "compiler_map"},
-     {"join_functions", "report_boundary", "get_class", "guess_struct", "redraft", "search_flags"}),
+    ("gc", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary"},
+     {"get_class", "guess_struct", "redraft", "search_flags"}),
+    ("wii", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary"},
+     {"get_class", "guess_struct", "redraft", "search_flags"}),
+    ("ps4", True, {"claim_function", "file_status"}, {"join_functions", "report_boundary", "get_class"}),
     ("nds", True, {"claim_function", "file_status", "split_file", "join_functions", "compiler_map"},
      {"report_boundary", "get_class", "guess_struct", "redraft", "search_flags"}),
     ("pc", True, {"join_functions", "report_boundary", "get_class", "guess_struct", "compiler_map", "redraft",
@@ -39,18 +40,18 @@ def test_the_mcp_tools_and_api_schemas_are_what_the_console_can_do(platform, for
 
 
 def test_an_old_prompt_calling_an_unoffered_tool_gets_a_sentence(tmp_path):
-    """An older prompt (or a cached tool list) calling join_functions on a GameCube project is told why, not a
-    traceback from the console's default."""
+    """An older prompt (or a cached tool list) calling join_functions on a PS4 project is told why, not a traceback
+    from the console's default."""
     net = RomNetwork(tmp_path / "app.db", tmp_path / "ws")
-    root = tmp_path / "ws" / "gc"
+    root = tmp_path / "ws" / "ps4"
     root.mkdir(parents=True)
     (root / "objdiff.json").write_text(json.dumps({"units": []}))
-    net.forks._register("gc", "GC", "fork", root,
-                        {"kind": "fork", "platform": "gc", "origin": "scratch", "ready": True}, "x")
+    net.forks._register("ps4", "PS4", "fork", root,
+                        {"kind": "fork", "platform": "ps4", "origin": "scratch", "ready": True}, "x")
     agent, _ = net.local_agent("old-prompt")
-    text = tools.call(net, agent, "gc", "join_functions",
+    text = tools.call(net, agent, "ps4", "join_functions",
                       {"function": "a", "with_function": "b", "reason": "a has no epilogue"})
-    assert text.startswith("error: join_functions isn't offered in GameCube projects")
+    assert text.startswith("error: join_functions isn't offered in PlayStation 4 projects")
     assert "can't join functions" in text and "Traceback" not in text
 
 
@@ -62,7 +63,7 @@ def test_a_rom_engine_that_can_join_offers_it_to_rom_consoles(monkeypatch):
     for platform in ("n64", "ps2", "gba"):
         assert "join_functions" in tools.tool_names(False, consoles.get(platform))
     assert "join_functions" in tools.tool_names(True, consoles.get("pc"))
-    assert "join_functions" not in tools.tool_names(True, consoles.get("gc"))
+    assert "join_functions" not in tools.tool_names(True, consoles.get("ps4"))
 
 
 def test_the_rom_prompt_names_joins_only_when_the_engine_has_them(tmp_path, monkeypatch):

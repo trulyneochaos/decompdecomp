@@ -129,6 +129,62 @@ def asm_reason(code: bytes, big_endian: bool = True, **_facts) -> str | None:
     return None
 
 
+_SAVED = range(14, 32)  # r14-r31 (and f14-f31): a function saves them before it uses them, never reads them first
+_GPR_SAVES = (36, 37, 38, 39, 44, 45, 47)  # stw(u), stb(u), sth(u), stmw: with r1 as the base, saving the caller's
+_LR = 8  # mtspr/mfspr's number of the link register
+
+
+def piece(code: bytes, big_endian: bool = True, **_facts) -> str | None:
+    """Why code an analysis took for a function of its own is the rest of the function before it, or None: its first
+    block, up to the first branch, uses what only that function's code set. Compiled code never does that at its
+    entry: it reads r14-r31 only after setting them (a save of them, `stw r31, 0x1c(r1)`, through r1 or the copy of it
+    an aligned frame's prologue saves through, `mr r12, r1`, isn't a read; nor is stmw, which only ever saves them),
+    restores them and the link register only from a frame it made (stwu r1, or stwux r1 for an aligned one), frees
+    only that frame, and branches on the condition register or the count register only after setting them. Measured
+    on a Wii game's program whose decomp names its 18,229 functions: an earlier rule took 18 of them for pieces (an
+    aligned frame's saves, the OS's context save and load); this one takes none. (Hand-written code that breaks
+    these rules is asm_reason's: ask it first.)"""
+    written: set[int] = set()
+    frame = {1}  # r1, and the registers that hold what r1 held at entry (mr r12, r1)
+    from_frame: set[int] = set()  # registers loaded from a frame the code didn't make
+    framed = linked = False
+    for k, w in enumerate(_words(code)):
+        op, d, a = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        xo, spr = (w >> 1) & 0x3FF, ((w >> 11) & 31) << 5 | (w >> 16) & 31
+        conditional = (d & 0x14) != 0x14  # BO: tests a condition or decrements the count register
+        if k == 0 and (op == 16 or op == 19 and xo in (16, 528)) and conditional:
+            return "it starts with a conditional branch on a condition the code before it set"
+        if op == 31 and xo == 339 and spr == _LR:  # mflr
+            linked = True
+        if op == 31 and xo == 467 and spr == _LR and not linked and d in from_frame:  # mtlr of a saved one
+            return "it gives back the link register (mtlr) it never saved: an epilogue"
+        if (op == 37 or op == 31 and xo == 183) and d == 1 and a == 1:  # stwu r1 / stwux r1: its own frame
+            framed = True
+        if op == 14 and d == 1 and a == 1 and not framed and (w & 0xFFFF) < 0x8000 and w & 0xFFFF:
+            return "it frees a stack frame (addi r1, r1) it never made"
+        if a == 1 and not framed and (op == 32 and d in _SAVED or op == 46 and d in _SAVED or op == 50 and d in _SAVED):
+            return f"it restores {'f' if op == 50 else 'r'}{d} from a stack frame it never made"
+        uses = _uses(w)
+        if uses is None:
+            return None
+        reads, writes = uses
+        if op == 47 or op in _GPR_SAVES and a in frame:
+            reads = [a]  # a save of the caller's registers: not a use of them
+        for r in reads:
+            if r in _SAVED and r not in written:
+                return f"it reads r{r} before setting it: the code before it set it"
+        for r in writes:
+            if r != 1:
+                frame.discard(r)
+            from_frame.discard(r)
+        written.update(writes)
+        if op == 32 and a == 1 and not framed:
+            from_frame.add(d)
+        elif op == 31 and xo == 444 and d == (w >> 11) & 31 and d in frame:  # mr rA, r1
+            frame.add(a)
+    return None
+
+
 def is_padding(code: bytes, big_endian: bool) -> bool:
     """PowerPC padding is nop = ori r0,r0,0 (0x60000000) or a zero-filled gap (0x00000000): an all-padding,
     word-aligned block is padding. The PS3 splitter treats zero words between functions as padding too."""
