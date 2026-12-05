@@ -778,6 +778,14 @@ def _dtk_sections(dol: bytes) -> list[tuple[str, int, int]]:
             for m in re.finditer(r"^[ \t]*(\S+) \| 0x([0-9A-Fa-f]+)\s*\| 0x([0-9A-Fa-f]+)\s*\|", table, re.M)]
 
 
+def _source_name(module: str | None, section: str, start: int) -> str:
+    """The source file a stretch of code dtk found gets: auto/text_<start>.c (a module's in auto/<module>/). A module's
+    addresses are offsets in each of its sections, so two code sections can both start at 0: a file is named after
+    its section and start (text_00000000.c, text1_00000000.c; the program's .text3 is text3_80005E40.c)."""
+    file = f"{section.lstrip('.')}_{start:08X}.c"
+    return f"auto/{file}" if module is None else f"auto/{module}/{file}"
+
+
 def _code_units(root: Path, game_id: str) -> list[tuple[str | None, int, int, str]]:
     """(module or None for the program, start, end, section) of the code regions dtk split out automatically (not
     .init: hand-written start-up). A module's addresses are offsets in its section, as its splits.txt has them."""
@@ -950,7 +958,7 @@ write_asm: true
         path = config / "splits.txt" if module is None else config / "rels" / module / "splits.txt"
         if module not in splits:
             splits[module] = path.read_text(encoding="utf-8").rstrip("\n") + "\n"
-        name = f"auto/text_{start:08X}.c" if module is None else f"auto/{module}/text_{start:08X}.c"
+        name = _source_name(module, section, start)
         sources.append(name)
         splits[module] += f"\n{name}:\n\t{section:<11} start:0x{start:08X} end:0x{end:08X}\n"
         src = root / "src" / name

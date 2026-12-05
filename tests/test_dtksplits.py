@@ -409,3 +409,14 @@ def test_a_modules_overlap_goes_in_its_own_symbols(tmp_path):
     assert (config / "symbols.txt").read_text(encoding="utf-8") == ""
     assert _overlap_hint(tmp_path, "GABC01", tail.replace("m400Dll", "m401Dll")) is None
 
+
+def test_a_modules_two_code_sections_get_files_of_their_own():
+    """A module's .text and .text1 both start at offset 0: their source files are named apart; the program's .text
+    keeps its usual name."""
+    from decompnet.consoles.gc_wii.scratch import _source_name
+
+    assert _source_name("m400Dll", ".text", 0) != _source_name("m400Dll", ".text1", 0)
+    assert _source_name("m400Dll", ".text1", 0) == "auto/m400Dll/text1_00000000.c"
+    assert _source_name(None, ".text", 0x80005E40) == "auto/text_80005E40.c"
+    assert _source_name(None, ".text3", 0x80005E40) == "auto/text3_80005E40.c"
+
