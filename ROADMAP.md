@@ -36,7 +36,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Pieces of functions joined to their function | — | — | — | — | — | — | — | ✓ (`recover.merge_pieces`: `arch/ppc.py`'s piece rule; agents' joins; the main program's code read, a module's joined by agents) | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
 | Agents' verdict "no C makes this" (3 agents of 2 models: set aside, red in the map) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (pieces joined, the game's linker map read, SDK code set aside) | ✓ | ✓ | ✓ | ✓ |
-| Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | ✓ SDK library code from your SDK or another decomp, named; — kernel | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
+| Kernel stubs set aside and named | — | set aside (BIOS calls) | ✓ | ✓ import stubs (NIDs) and `sc` calls | — | set aside, named by library and NID | set aside (BIOS calls) | ✓ SDK library code from your SDK or another decomp, named; no kernel calls to set aside (the OS is SDK code linked into the game) | ✓ import thunks | ✓ import thunks, named from the kernel export list | — (BIOS calls set aside, not named) | — |
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | ✓ (dtk's symbols.txt; agents agree, the rebuild checks) | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | — | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
@@ -83,6 +83,11 @@ Where to start on a gap:
   ROM; the reader is the part to write. x86 and PowerPC have theirs (`arch/x86_fields.py`, `arch/ppc_fields.py`): PC,
   GameCube and Wii classes and struct layouts come from them (`Console.classes`, `Console.structs`); an ARM reader
   (`arch/arm.py`'s `Arch.field_accesses`) would give DS the same through those parts.
+- **GameCube and Wii REL modules** (`consoles/gc_wii/program.py`, `recover.py`, `debuginfo.py`). Classes, struct
+  layouts, the piece rule and the linker map read the main program (its DOL), whose addresses are the game's; a
+  module's are its sections' offsets until the game loads it. Load each module at an address of its own (its
+  relocations applied, as the game's OSLink does) and read it the same way; agents' function ends and joins work in
+  modules already.
 - **GameCube and Wii debug types.** The linker map gives names and object files; types and prototypes need the DWARF
   1.1 a development build's ELF keeps (`dtk dwarf dump` reads it), which retail discs rarely ship.
 - **Xbox** shares the Windows PC column's code (`consoles/xbox/` only makes the program); a gap there is usually
@@ -128,6 +133,20 @@ Where to start on a gap:
   of the project.
 
 ## Recently done
+
+- **GameCube and Wii: the rest of the table.** A GameCube or Wii game started from scratch now has every row PC
+  has but your own compiler: agents' function ends and joins (dtk's symbols.txt, `consoles/gc_wii/recover.py`, each
+  kept only while the game rebuilds byte for byte) and the pieces of functions dtk's analysis cut off joined back
+  (`arch/ppc.py`'s piece rule: code that uses what only the function before it set), on Check again; Reimport (dtk
+  again with the newest repairs, matched functions and names kept); search_flags over every CodeWarrior flag that
+  changes code, per source file (`mwflags.py`: the Object's extra_cflags); m2c drafts made with the headers'
+  declarations they use and made again when those change, `redraft`; C++ classes and struct layouts read from the
+  main program (`arch/ppc_fields.py`, `program.py`: a vtable pointer anywhere in the object, classes named by
+  CodeWarrior's run-time type information), and drafts of a class's methods as `Class::method`; and the game's own
+  linker map, where its disc ships one (real names before any C, each function's object file in its brief). Run on
+  the demo game through the engine's own calls (tests/test_gc_features.py, on Linux in a container: CodeWarrior through
+  wibo), and the classes and layouts on a Wii public decomp's program: 573 classes from 18,229 functions in 2 s, 564
+  of them named by the game's own type information, 290 with their base class.
 
 - **GameCube/Wii: the SDK's library code set aside and named.** A game links Nintendo's SDK, CodeWarrior's runtime
   and middleware (JSystem, nw4r), and their functions sat in the project as the game's own. A project's configure.py
@@ -665,10 +684,11 @@ holds every build known, so no game has needed one of its own yet. When one does
 compilers folder of the user's beside the archive's (dtk-template's configure.py reads one), and the console lists
 its versions (`Console.kit_compilers`), as Windows PC does for Visual C++ through `--own`.
 
-### GameCube, Wii and DS: the rest of the table (#232)
+### DS (and what's left for GameCube and Wii): the rest of the table (#232)
 
-PC got these first; these are the columns still short. In progress this round: a DS autopilot that says why it has
-no drafts, and the DS latest/best attempt switch (PR #254). The rest:
+PC got these first, GameCube and Wii next (Recently done, "GameCube and Wii: the rest of the table"); DS is the column
+still short. In progress this round: a DS autopilot that says why it has no drafts, and the DS latest/best attempt
+switch (PR #254). The rest:
 
 - **Drafts on DS** (`app/drafts.py`, `app/forkengine.py`). GameCube and Wii drafts follow the headers now
   (`ForkEngine._m2c_plan`: the declarations of the project's headers a function's assembly uses, the key the drafter
