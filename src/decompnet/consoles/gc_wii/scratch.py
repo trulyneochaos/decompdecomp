@@ -816,6 +816,43 @@ def _dtk_sections(dol: bytes) -> list[tuple[str, int, int]]:
             for m in re.finditer(r"^[ \t]*(\S+) \| 0x([0-9A-Fa-f]+)\s*\| 0x([0-9A-Fa-f]+)\s*\|", table, re.M)]
 
 
+_UNALIGNED = re.compile(r"Unaligned symbol entry @ 0x([0-9A-Fa-f]{8})")
+WORD = 4
+
+
+def _block_relocation(root: Path, game_id: str, dol: bytes, log_tail: str) -> str | None:
+    """dtk stops writing a data unit's assembly at "Unaligned symbol entry @ X" when a relocation it found in the
+    program's data (a word that looks like an address, inside strings) runs across the start of a symbol: Super Mario
+    Galaxy's .data at 0x805668DC, two bytes before a string at 0x805668DE. Its decomp blocks that relocation in
+    config.yml (block_relocations: - source: .data:0x805668DC), and so does this: the word holding X, by its section's
+    name in splits.txt. Returns the place blocked, None when it isn't such an error or that place is blocked already.
+    (The program's only: a module's data is relocated by the module's own table.)"""
+    m = _UNALIGNED.search(log_tail)
+    context = _CONTEXT.search(log_tail)
+    if not m or (context is not None and context.group(3) not in (None, "0")):
+        return None
+    addr = int(m.group(1), 16)
+    source = addr & ~(WORD - 1)
+    if source == addr or addr < PROGRAM_START:
+        return None
+    sections = _dtk_sections(dol)
+    index = next((i for i, (_, start, size) in enumerate(sections) if start <= source < start + size), None)
+    if index is None:
+        return None
+    section = _splits_section(root / "config" / game_id / "splits.txt", index) or sections[index][0]
+    path = root / "config" / game_id / "config.yml"
+    text = path.read_text(encoding="utf-8")
+    entry = f"- source: {section}:0x{source:08X}"
+    if entry in text:
+        return None
+    if re.search(r"^block_relocations:\n", text, re.M):
+        text = re.sub(r"^block_relocations:\n", f"block_relocations:\n{entry}\n", text, count=1, flags=re.M)
+    else:
+        text = text.rstrip("\n") + f"\nblock_relocations:\n{entry}\n"
+    path.write_text(text, encoding="utf-8")
+    return f"{section}:0x{source:08X}"
+
+
 def _source_name(module: str | None, section: str, start: int) -> str:
     """The source file a stretch of code dtk found gets: auto/text_<start>.c (a module's in auto/<module>/). A module's
     addresses are offsets in each of its sections, so two code sections can both start at 0: a file is named after
@@ -958,6 +995,9 @@ write_asm: true
                 "analysing again")
         elif (renamed := _unique_sections(root, gid)):
             log(f"the program has sections of its own (named {', '.join(renamed)} here): analysing again")
+        elif (blocked := _block_relocation(root, gid, info["dol"], tail)):
+            log(f"decomp-toolkit took a word of the program's data at {blocked} for an address (it runs across a "
+                "symbol's start): blocked, as the community's decomps do, analysing again")
         elif (declared := _declare_function(root, gid, info["dol"], tail)):
             log(f"the program's exception table has a function decomp-toolkit's analysis stopped short of (a zeroed "
                 f"word inside its code): declared {declared[0]} ({declared[1]} bytes), analysing again")

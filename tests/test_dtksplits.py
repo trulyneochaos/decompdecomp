@@ -587,3 +587,35 @@ def test_a_compressed_modules_errors_are_its_own(tmp_path):
     tail = "Failed: While processing object 'd_profileNP.rel.LZ' (module d_profileNP ID 1)\n\nCaused by:\n    oops\n"
     assert _drop_module(root, "GABC01", tail) == ["d_profileNP"]
     assert "# - object: files/rels/d_profileNP.rel.LZ:nlzss" in (config / "config.yml").read_text(encoding="utf-8")
+
+
+UNALIGNED = ("Failed: While processing object 'main.dol' (module ID 0)\n\nCaused by:\n"
+             "    0: Failed to write build/RMGE01/asm/auto_07_8054EE20_data.s\n"
+             "    1: Unaligned symbol entry @ 0x805668DE:\n"
+             '       \t[ObjSymbol { name: "lbl_80566898", demangled_name: None, address: 96888, section: Some(0), size: 70 }]\n')
+
+
+def test_a_relocation_dtk_found_in_strings_is_blocked(tmp_path, monkeypatch):
+    """What dtk said of a Wii game's .data (its import stopped there): a word it took for an address at 0x805668DC
+    runs across a string's start at 0x805668DE. The relocation is blocked in config.yml, as the game's public decomp
+    blocks it (block_relocations: - source: .data:0x805668DC), once; a module's error, or an aligned one, isn't."""
+    from decompnet.consoles.gc_wii import scratch
+
+    config = tmp_path / "config" / "RMGE01"
+    config.mkdir(parents=True)
+    (config / "config.yml").write_text("object_base: orig/RMGE01\nobject: sys/main.dol\n", encoding="utf-8")
+    (config / "splits.txt").write_text("Sections:\n\t.init       type:code align:4\n\t.data       type:data align:32\n",
+                                       encoding="utf-8")
+    monkeypatch.setattr(scratch, "_dtk_sections", lambda dol: [(".init", 0x80004000, 0x2000),
+                                                               (".data", 0x8054EE20, 0x30000)])
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED) == ".data:0x805668DC"
+    assert (config / "config.yml").read_text(encoding="utf-8").endswith(
+        "block_relocations:\n- source: .data:0x805668DC\n")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED) is None  # said once: no loop
+    second = UNALIGNED.replace("0x805668DE", "0x80560002")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", second) == ".data:0x80560000"
+    assert "block_relocations:\n- source: .data:0x80560000\n- source: .data:0x805668DC\n" in \
+        (config / "config.yml").read_text(encoding="utf-8")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", UNALIGNED.replace("0x805668DE", "0x805668E0")) is None
+    module = UNALIGNED.replace("(module ID 0)", "(module d_a_bg ID 3)")
+    assert scratch._block_relocation(tmp_path, "RMGE01", b"", module) is None
