@@ -6,7 +6,7 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
   reads and writes configure.py for each source file's own CodeWarrior version (issue #26).
 - sdklib.py: the SDK's library code in the game, found from the user's SDK or another decomp, set aside and named.
 - recover.py: dtk's symbols.txt read and changed: function ends and joins agents agree on, the pieces dtk's analysis
-  cut off joined back (on Check again, `ANALYSIS`).
+  cut off joined back (on Check again, `ANALYSIS`), and a new analysis merged in (Reimport).
 - guides/mwcc.md: what agents read about matching CodeWarrior's code.
 
 dtk projects someone published are forked like any public decomp: forks/ reads their layout (forks/dtksplits.py).
@@ -55,6 +55,19 @@ def _kept_symbols(net, slug: str) -> set[str]:
             meta = {}
         keep.add((meta.get("symbol") if isinstance(meta, dict) else None) or row["name"])
     return keep
+
+
+def _remove_tree(path: Path) -> None:
+    """A folder and what's in it, its git objects too (read-only on Windows, where rmtree stops at them)."""
+    import os
+    import shutil
+    import stat
+
+    def writable(func, p, _):
+        os.chmod(p, stat.S_IWRITE)
+        func(p)
+    if path.exists():
+        shutil.rmtree(path, onexc=writable)
 
 
 def _reader(root: Path, version: str):
@@ -279,6 +292,46 @@ class GameCube(Console):
         now = net.forks.get(slug)[1].manifest or {}  # with the rebuild reanalyse wrote
         (fp.root / ".decomp.wtf.json").write_text(json.dumps({**now, "analysis": self.ANALYSIS}, indent=2),
                                                  encoding="utf-8")
+
+    reimports = True  # (a project made from scratch: reimport says so for the others)
+
+    def reimport(self, net, slug: str, game: Path, log=print) -> str | None:
+        """decomp-toolkit's analysis again with this decompdecomp's import (its repairs, its pinned dtk), merged into
+        the project (recover.merge_analysis: matched functions keep their extents, every name stays at its address,
+        source files keep their ranges), through forkengine.reanalyse: kept only when the game still rebuilds as it
+        did."""
+        from ...forks.project import ForkError
+        from ...network import NetworkError
+        from . import recover, scratch
+
+        fp = net.forks.get(slug)[1]
+        manifest = fp.manifest or {}
+        if not _from_scratch(manifest):
+            raise NetworkError("this project's own build sets its functions: it can't be reimported")
+        version = manifest["version"]
+        try:
+            info = scratch.game_info(game)
+            config = (fp.root / "config" / version / "config.yml").read_text(encoding="utf-8")
+        except (ForkError, OSError) as e:
+            raise NetworkError(f"that file can't be read as this project's game: {e}") from None
+        want = next((ln.split(":", 1)[1].strip() for ln in config.splitlines() if ln.startswith("hash:")), "")
+        if hashlib.sha1(info["dol"]).hexdigest() != want:
+            raise NetworkError("that isn't this project's game (its program's SHA-1 differs): choose the same disc or "
+                               "DOL, or start a new project for another one")
+        fresh = fp.root / ".decomp-wtf" / "reimport"
+        _remove_tree(fresh)
+        log("analysing the game with decomp-toolkit again (a big game takes several minutes)")
+        try:
+            made = scratch.create(fresh, game, compiler=scratch.configured_compiler(fp.root) or manifest.get("compiler"),
+                                  log=log)
+            keep = _symbols_of(net, slug, {r["name"] for r in net.store.all(
+                "SELECT name FROM functions WHERE project_id=? AND status='matched'", net.project_row(slug)["id"])})
+            return net.forks.reanalyse(slug, lambda fp: recover.merge_analysis(fp.root, version, fresh, made["id"],
+                                                                               keep=keep), log=log)
+        except ForkError as e:
+            raise NetworkError(f"the new analysis failed: {e}") from None
+        finally:
+            _remove_tree(fresh)
 
     def function_extent(self, fp, symbol: str) -> tuple[int, int] | None:
         """(address, size) from dtk's symbols.txt (a module's: the offset in its section), in a project made from

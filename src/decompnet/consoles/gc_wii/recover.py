@@ -204,6 +204,59 @@ def join_functions(root: Path, version: str, first: str, last: str, keep: set[st
             f"{'is' if len(inside) == 1 else 'are'} part of it")
 
 
+def merge_analysis(root: Path, version: str, fresh: Path, fresh_version: str,
+                   keep: set[str] = frozenset()) -> str | None:
+    """A new analysis of the game (`fresh`: a project the newest import made of the same game) in place of the
+    project's, keeping the work: every matched function (`keep`) keeps its extent and name, and what the new analysis
+    has there yields to it; every symbol at an address the project has one at keeps the project's name (a real name,
+    a rename, the SDK's); source files keep their ranges (splits.txt stays), so agents' C stays where it is. Each
+    module's symbols.txt the same way; one the new analysis lacks stays as it was. Returns what changed, as a
+    sentence; None: nothing did."""
+    mine = dict(symbol_files(root, version))
+    theirs = dict(symbol_files(fresh, fresh_version))
+    before = after = kept = 0
+    changed = False
+    for module, path in mine.items():
+        new_path = theirs.get(module)
+        if new_path is None:
+            continue
+        old_lines = _read(path).splitlines()
+        old = [(m, line) for line in old_lines if (m := _LINE.match(line))]
+        names = {(m.group("section"), int(m.group("addr"), 16)): m.group("name") for m, _ in old}
+        held = [(m, line) for m, line in old if m.group("name") in keep and "type:function" in m.group("rest")]
+        spans = [(m.group("section"), int(m.group("addr"), 16),
+                  int(m.group("addr"), 16) + int(s.group(1), 16) if (s := _SIZE.search(m.group("rest"))) else 0)
+                 for m, _ in held]
+        out, used = [line for _, line in held], {m.group("name") for m, _ in held}
+        order: dict[str, int] = {}
+        for line in _read(new_path).splitlines():
+            m = _LINE.match(line)
+            if not m:
+                continue
+            section, addr = m.group("section"), int(m.group("addr"), 16)
+            order.setdefault(section, len(order))
+            if any(section == sec and start <= addr < end for sec, start, end in spans):
+                continue  # inside a matched function: the project's extent stands
+            name = names.get((section, addr), m.group("name"))
+            if name in used:
+                continue
+            used.add(name)
+            out.append(f"{name}{m.group('eq')}{section}:0x{m.group('addr')};{m.group('rest')}")
+        out.sort(key=lambda ln: (order.get((m := _LINE.match(ln)).group("section"), len(order)),
+                                 int(m.group("addr"), 16)))  # (as dtk writes them: by section, then address)
+        before += sum("type:function" in m.group("rest") for m, _ in old)
+        after += sum("type:function" in ln for ln in out)
+        kept += len(held)
+        if sorted(out) != sorted(line for _, line in old):
+            text = _read(path)
+            _write(path, ("\r\n" if "\r\n" in text else "\n").join(out) + ("\r\n" if "\r\n" in text else "\n"))
+            changed = True
+    if not changed:
+        return None
+    return (f"decomp-toolkit analysed the game again with this decompdecomp's rules: {after} functions where there "
+            f"were {before}, the {kept} matched ones as they were, every name kept at its address")
+
+
 def merge_pieces(root: Path, version: str, read, keep: set[str] = frozenset(), log=print) -> dict[str, list[str]]:
     """Join the pieces of functions dtk's analysis cut off (arch/ppc.py's `piece`: code that uses what only the code
     before it set) to the function right before them, in one source file. `read(module, address, size)`: a function's

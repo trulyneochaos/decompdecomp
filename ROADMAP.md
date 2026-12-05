@@ -55,7 +55,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Real names for the game's symbols (`rename_symbol`) | ✓ | ✓ | ✓ | ✓ | ✓ functions | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | dtk and ds-decomp projects |
 | Save and restore (`progress/`, Open a saved project); remember each project's save destination | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | partly: the project's git, best attempts saved; a new copy starts without them | partly: the project's git, best attempts saved; a new copy starts without them | the project's git; best attempts saved; the PE view made again from your XBE or disc | partly: the project's git, best attempts saved; a new copy starts without them | the project's git; best attempts saved |
 | Saved README preserves notes, with completion bar and function map | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
-| Reimport: a new split, matched work kept (Settings) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | — | ✓ (Ghidra again, the newest rules) | ✓ | — | — |
+| Reimport: a new split, matched work kept (Settings) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (dtk again with the newest repairs; names kept at their addresses) | ✓ (Ghidra again, the newest rules) | ✓ | — | — |
 | Rebuildable export | ✓ | ✓ | ✓ | — | — | ✓ | ✓ | the project | the project (`ninja rebuild`) | the project (`ninja rebuild` writes your default.xbe back, byte for byte) | the project | the project |
 | Progress bars for foreground jobs | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Public project build prerequisite hints | — | — | — | — | — | — | — | — | — | — | — | ✓ (observed missing cross tools; Make-specific checks) |
@@ -584,9 +584,9 @@ Where to start on a gap:
   project** rebuilds it on another computer from your own copy, and judges every function again.
 - **Reimport a ROM project** (Settings): replace the split from a newly selected copy, keeping matched C only where
   its target is unchanged, plus notes, settings, saves and the names agents gave (functions are paired by address).
-  A matched function the new split doesn't have keeps its C in a note. PC projects reimport too (Ghidra again);
-  other project-mode consoles can't yet: their project's own analysis makes the functions (DS's Check again redoes
-  what decompdecomp adds to it; GameCube/Wii's doesn't yet: Next).
+  A matched function the new split doesn't have keeps its C in a note. PC projects reimport too (Ghidra again), and
+  GameCube and Wii (dtk again); DS can't yet: its project's own analysis makes the functions (its Check again redoes
+  what decompdecomp adds to it: Next).
 - **Polish matched code** (ROM projects): helpers give matched functions real names, types and a comment; a change
   counts only when the function still matches. The project shows matched and readable.
 - **Shared knowledge**: what agents learn about a game reaches every agent once helpers of two different models
@@ -682,11 +682,9 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   classes and struct layouts for PowerPC and ARM" below. Then `_method_draft` (`app/forkengine.py`) and the brief's
   class lines work without a console-specific branch.
 
-- **Check again and Reimport on GameCube/Wii; Reimport on DS** (`Core.recheck`, `Console.on_start`,
-  `Console.reimport`). Check again calls the console's `on_start`; GameCube/Wii keep the default no-op, so they only
-  set aside code no C makes, and `reimports` is PC's alone. Give `consoles/gc_wii/scratch.py` an analysis step like
-  DS's `consoles/nds/recover.py` (dtk's splits and assembly, through `ForkEngine.reanalyse`), then a reimport that
-  runs dtk again and pairs functions by address; DS's reimport runs `dsd` and `recover.py` again.
+- **Reimport on DS** (`Console.reimport`). PC's and GameCube's and Wii's analyse the game again and keep the work
+  (`consoles/gc_wii/recover.merge_analysis`: matched functions keep their extents, names stay at their addresses);
+  DS's runs `dsd` and `recover.py` again, the same way.
 
 - **Compiler map, survey, range checks and flag search on GameCube, Wii and DS** (`app/filecompilers.py`,
   `app/rangecheck.py`, `ForkEngine.search_flags`). The map and the judge's survey work over source files where
