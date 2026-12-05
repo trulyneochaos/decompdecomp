@@ -498,3 +498,43 @@ def test_split_file_is_told_which_code_section_an_offset_is_in():
         point("a.c", sections, codes, syms, "0x40")
     with pytest.raises(NetworkError, match="has no .data code"):
         point("a.c", sections, codes, syms, ".data:0x10")
+
+
+def _module_sections(tmp_path, name: str, sections: str) -> Path:
+    path = tmp_path / "config" / "GABC01" / "rels" / name / "splits.txt"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("Sections:\n" + sections, encoding="utf-8")
+    (path.parent / "symbols.txt").write_text("", encoding="utf-8")
+    return path
+
+
+def test_a_modules_sections_named_alike_get_codewarriors_names(tmp_path):
+    """dtk's own reading of a Wii game's module (d_a_obj_eff, in RELS.arc): its 4-byte .ctors, .dtors and .rodata all
+    named .rodata, its .data .section5. Named as CodeWarrior names a module's sections by index, as the game's public
+    decomp has them, before _unique_sections would make .rodata1 and .rodata2 of them (CodeWarrior's linker crashed on
+    those: "internal linker error: File: 'ELF_gen.c' Line: 978")."""
+    from decompnet.consoles.gc_wii.scratch import _standard_module_sections, _unique_sections
+
+    path = _module_sections(tmp_path, "d_a_obj_eff", "\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.rodata     type:rodata align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.section5   type:data align:8\n")
+    assert _standard_module_sections(tmp_path, "GABC01") == [
+        "d_a_obj_eff .ctors", "d_a_obj_eff .dtors", "d_a_obj_eff .data"]
+    assert path.read_text(encoding="utf-8") == (
+        "Sections:\n\t.text       type:code align:4\n\t.ctors      type:rodata align:8\n"
+        "\t.dtors      type:rodata align:4\n\t.rodata     type:rodata align:8\n\t.data       type:data align:8\n")
+    assert not (path.parent / "symbols.txt").exists()  # (analysed again with the names)
+    assert _unique_sections(tmp_path, "GABC01") == [] and _standard_module_sections(tmp_path, "GABC01") == []
+
+
+def test_a_modules_unnamed_section_is_named_by_its_index(tmp_path):
+    """A section dtk couldn't name (.section4: 16 bytes of constants) gets its index's name; where the list isn't in
+    index order (a section left out before it), only the unnamed ones are named, by the index dtk gave them."""
+    from decompnet.consoles.gc_wii.scratch import _standard_module_sections
+
+    _module_sections(tmp_path, "nisDll", "\t.text       type:code align:4\n\t.ctors      type:rodata align:4\n"
+                     "\t.dtors      type:rodata align:4\n\t.section4   type:data align:8\n")
+    path = _module_sections(tmp_path, "gapDll", "\t.text       type:code align:4\n\t.rodata     type:rodata align:8\n"
+                            "\t.rodata     type:rodata align:8\n\t.section5   type:data align:8\n\t.section4   type:data align:8\n")
+    assert _standard_module_sections(tmp_path, "GABC01") == ["gapDll .data", "nisDll .rodata"]
+    assert "\t.rodata     type:rodata align:8\n\t.rodata     type:rodata align:8\n\t.data" in path.read_text(encoding="utf-8")

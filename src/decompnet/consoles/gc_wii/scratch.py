@@ -538,24 +538,35 @@ REL_SECTIONS = {1: (".text", "code"), 2: (".ctors", "rodata"), 3: (".dtors", "ro
 
 
 def _standard_module_sections(root: Path, game_id: str) -> list[str]:
-    """A module section dtk couldn't name (Mario Party 4's nisDll: 16 bytes of constants as ".section4", type data)
-    is left out of the rebuilt module. Give it CodeWarrior's name for its index, when that name isn't taken, and let
-    dtk analyse the module again. Returns the names given."""
+    """A module's sections as CodeWarrior names them by index (REL_SECTIONS), where dtk's names would break the
+    build: a section it couldn't name (Mario Party 4's nisDll: 16 bytes of constants as ".section4", type data) is
+    left out of the rebuilt module, and sections it named alike by their contents (a Wii game's d_a_obj_eff: its
+    4-byte .ctors, .dtors and .rodata all ".rodata", its .data ".section5") stop dtk reading the module back
+    ("Multiple sections with name .rodata"), while the names _unique_sections would give them (.rodata1) crash
+    CodeWarrior's linker. A module's sections are listed in their index order, .text (1) first, so a section's index
+    is its place in the list plus one, as a ".sectionN" in it confirms; where one says otherwise, only those are
+    named. A name is given when no other section of the module has it, and dtk analyses the module again. Returns the
+    names given. (Before _unique_sections: a module's duplicates are CodeWarrior's names, not new ones.)"""
     named = []
     for path in sorted((root / "config" / game_id / "rels").glob("*/splits.txt")):
         lines, names = _splits_sections(path)
         if not lines:
             continue
+        unnamed = {i: int(k.group(1)) for i, name in enumerate(names) if (k := re.fullmatch(r"\.section(\d+)", name or ""))}
+        in_order = all(index == i + 1 for i, index in unnamed.items())
         changed = False
         for i, name in enumerate(names):
-            k = re.fullmatch(r"\.section(\d+)", name or "")
-            standard = REL_SECTIONS.get(int(k.group(1))) if k else None
-            if standard and standard[0] not in names:
-                align = re.search(r"align:\d+", lines[i])
-                lines[i] = f"\t{standard[0]:<11} type:{standard[1]}" + (f" {align.group(0)}" if align else "")
-                names[i] = standard[0]
-                named.append(f"{path.parent.name} {standard[0]}")
-                changed = True
+            alike = name is not None and names.count(name) > 1
+            if i not in unnamed and not (alike and in_order):
+                continue
+            standard = REL_SECTIONS.get(unnamed.get(i, i + 1))
+            if standard is None or standard[0] == name or standard[0] in names[:i] + names[i + 1:]:
+                continue
+            align = re.search(r"align:\d+", lines[i])
+            lines[i] = f"\t{standard[0]:<11} type:{standard[1]}" + (f" {align.group(0)}" if align else "")
+            names[i] = standard[0]
+            named.append(f"{path.parent.name} {standard[0]}")
+            changed = True
         if changed:
             path.write_text("Sections:\n" + "\n".join(lines) + "\n", encoding="utf-8")
             (path.parent / "symbols.txt").unlink(missing_ok=True)
@@ -929,11 +940,11 @@ write_asm: true
             log("the program's entry point is __start (CodeWarrior links from it)")
         elif (hint := _overlap_hint(root, gid, tail)):
             log(f"code at {hint} is hand-written, with branch targets of its own: analysing again")
+        elif (named := _standard_module_sections(root, gid)):
+            log(f"named module sections as CodeWarrior does ({', '.join(named[:4])}{', ...' if len(named) > 4 else ''}): "
+                "analysing again")
         elif (renamed := _unique_sections(root, gid)):
             log(f"the program has sections of its own (named {', '.join(renamed)} here): analysing again")
-        elif (named := _standard_module_sections(root, gid)):
-            log(f"named module sections decomp-toolkit couldn't ({', '.join(named[:4])}{', ...' if len(named) > 4 else ''}): "
-                "analysing again")
         elif (declared := _declare_function(root, gid, info["dol"], tail)):
             log(f"the program's exception table has a function decomp-toolkit's analysis stopped short of (a zeroed "
                 f"word inside its code): declared {declared[0]} ({declared[1]} bytes), analysing again")
