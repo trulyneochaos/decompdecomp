@@ -381,7 +381,6 @@ def _write_configure(root: Path, game_id: str, compiler: str, sources: list[str]
 # GameCube game (issue #26: its code matched 100% with GC/1.2.5 while the project built everything with GC/1.3.2).
 _LINKER_VERSION = re.compile(r'^config\.linker_version\s*=\s*"([^"]*)"', re.M)
 _MW_VERSION = re.compile(r'\bmw_version\s*=\s*(["\'])(.*?)\1')
-_OWN_LINE = re.compile(r'\r?\n[ \t]*mw_version\s*=\s*(["\']).*?\1,?')  # a keyword option with a line to itself
 
 
 def _read(path: Path) -> str:
@@ -458,27 +457,68 @@ def object_compiler(root: Path, source_dir: str, source: str) -> str | None:
 def _with_compiler(entry: str, compiler: str | None) -> str:
     """An Object(...) entry, on one line or over several, with `compiler` as its mw_version (None: without one).
     Everything else it names (extra_cflags, its status, its path) stays as it was."""
-    found = _MW_VERSION.search(entry)
-    if compiler is None:
+    return _with_keyword(entry, "mw_version", r'(["\']).*?\1', None if compiler is None else f'"{compiler}"')
+
+
+_EXTRA_CFLAGS = r"\[[^\]]*\]"  # extra_cflags=[...]: a list of strings, none with a bracket in it
+
+
+def _with_keyword(entry: str, key: str, value_re: str, value: str | None) -> str:
+    """An Object(...) entry with `key`=`value` (Python text: '"GC/1.2.5"', '["-O4,s"]'; None: without the keyword).
+    `value_re`: what the keyword's value looks like, to find one there already."""
+    found = re.search(rf"\b{key}\s*=\s*{value_re}", entry, re.S)
+    if value is None:
         if not found:
             return entry
-        if _OWN_LINE.search(entry):  # the keyword has a line of its own: the line goes with it
-            return _OWN_LINE.sub("", entry, count=1)
-        return re.sub(r',\s*mw_version\s*=\s*(["\']).*?\1', "", entry, count=1)  # mid-line: the comma before it too
+        own_line = re.compile(rf"\r?\n[ \t]*{key}\s*=\s*{value_re},?", re.S)
+        if own_line.search(entry):  # the keyword has a line of its own: the line goes with it
+            return own_line.sub("", entry, count=1)
+        return re.sub(rf",\s*{key}\s*=\s*{value_re}", "", entry, count=1, flags=re.S)  # mid-line: the comma too
     if found:  # replace it, never add a second
-        return entry[:found.start()] + f'mw_version="{compiler}"' + entry[found.end():]
+        return entry[:found.start()] + f"{key}={value}" + entry[found.end():]
     close = entry.rfind(")")
     end = re.search(r"\r?\n([ \t]*)\)\s*$", entry) if "\n" in entry[:close] else None
     if end is None:  # the call's last argument is on the line its closing parenthesis is on
         head = entry[:close].rstrip()
-        return head + (" " if head.endswith(",") else ", ") + f'mw_version="{compiler}"' + entry[close:]
+        return head + (" " if head.endswith(",") else ", ") + f"{key}={value}" + entry[close:]
     first = re.match(r"Object\(\r?\n([ \t]*)", entry)
     newline = "\r\n" if entry[end.start():].startswith("\r\n") else "\n"
     head = entry[:end.start()].rstrip()
     if not head.endswith(","):
         head += ","
     indent = first.group(1) if first else end.group(1) + "    "
-    return head + newline + indent + f'mw_version="{compiler}",' + entry[end.start():]
+    return head + newline + indent + f"{key}={value}," + entry[end.start():]
+
+
+def object_flags(root: Path, source_dir: str, source: str) -> list[str]:
+    """A source file's own CodeWarrior flags: its Object(...)'s extra_cflags ([] when it names none, or configure.py
+    doesn't build it)."""
+    import ast
+
+    try:
+        text = _read(root / "configure.py")
+    except OSError:
+        return []
+    span = _entry(text, object_name(source_dir, source))
+    found = re.search(rf"\bextra_cflags\s*=\s*({_EXTRA_CFLAGS})", text[span[0]:span[1]]) if span else None
+    try:
+        flags = ast.literal_eval(found.group(1)) if found else []
+    except (ValueError, SyntaxError):  # a list built from names: the project's own, not one written here
+        return []
+    return [f for f in flags if isinstance(f, str)]
+
+
+def set_file_flags(root: Path, source_dir: str, source: str, flags: list[str]) -> None:
+    """Make configure.py build `source` with `flags` on top of the project's (its Object's extra_cflags; none: the
+    keyword goes), in one atomic write."""
+    path = root / "configure.py"
+    text = _configure(root)
+    span = _entry(text, object_name(source_dir, source))
+    if span is None:
+        raise ForkError(f"{source} isn't one of the project's source files: configure.py doesn't build it")
+    entry = _with_keyword(text[span[0]:span[1]], "extra_cflags", _EXTRA_CFLAGS,
+                          json.dumps(list(flags)) if flags else None)
+    _write(path, text[:span[0]] + entry + text[span[1]:])
 
 
 def set_file_compiler(root: Path, source_dir: str, source: str, compiler: str, own: str) -> None:

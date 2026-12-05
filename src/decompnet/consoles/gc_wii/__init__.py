@@ -3,7 +3,8 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
 
 - scratch.py: a dtk-template project for the user's game, from a disc image (ISO, GCM, RVZ, WIA, WBFS, CISO, GCZ)
   or a program (DOL): the game's id, its modules (RELs), the first build that must rebuild it byte for byte. It also
-  reads and writes configure.py for each source file's own CodeWarrior version (issue #26).
+  reads and writes configure.py for each source file's own CodeWarrior version (issue #26) and flags
+  (mwflags.py: the flags search_flags may set).
 - sdklib.py: the SDK's library code in the game, found from the user's SDK or another decomp, set aside and named.
 - recover.py: dtk's symbols.txt read and changed: function ends and joins agents agree on, the pieces dtk's analysis
   cut off joined back (on Check again, `ANALYSIS`), and a new analysis merged in (Reimport).
@@ -434,6 +435,38 @@ class GameCube(Console):
 
         manifest = fp.manifest or {}
         return scratch.file_ranges(fp.root, manifest["version"], fp.src_dir()) if _from_scratch(manifest) else {}
+
+    own_tools = frozenset({"search_flags"})  # (CodeWarrior's flags per source file: mwflags.py)
+
+    def file_flags(self, fp, source: str) -> list[str] | None:
+        """A source file's own CodeWarrior flags, its Object(...)'s extra_cflags in configure.py, in a project made
+        from scratch (a public decomp's build decides alone)."""
+        from . import scratch
+
+        if not _from_scratch(fp.manifest or {}):
+            return None
+        return scratch.object_flags(fp.root, fp.src_dir(), source)
+
+    def set_file_flags(self, fp, source: str, flags: list[str]) -> str:
+        from ...forks.project import ForkError
+        from . import scratch
+
+        if not _from_scratch(fp.manifest or {}):
+            raise ForkError("this project's own build sets its flags")
+        scratch.set_file_flags(fp.root, fp.src_dir(), source, flags)
+        return "configure.py"
+
+    def flag_variants(self, flags: list[str], fp=None, source: str = "", named: str = "") -> list[list[str]]:
+        """Every CodeWarrior flag that changes code (mwflags.py), for the file's compiler: the agent's `named` ones
+        (checked against that list), else one choice changed at a time, but what the project's cflags give already."""
+        from . import mwflags, scratch
+
+        compiler = (self.file_compiler(fp, source) if fp is not None else None) or self.usual
+        try:
+            base = mwflags.base_flags(scratch._read(fp.root / "configure.py")) if fp is not None else []
+        except OSError:
+            base = []
+        return mwflags.variants(flags, base, compiler, mwflags.parse(named, compiler) if named.strip() else [])
 
     def set_own_compiler(self, fp, compiler: str, sources: list[str]) -> list[str]:
         """Make `compiler` the project's own (configure.py's config.linker_version and the manifest) with each of

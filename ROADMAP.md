@@ -40,7 +40,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Function-end reports (`report_boundary`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (2-byte boundaries) | ✓ (dtk's symbols.txt; agents agree, the rebuild checks) | ✓ (agents agree, the rebuild checks) | ✓ | — | — |
 | Your own compiler (Setup: another build of one it has) | ✓ | ✓ | ✓ | ✓ your SDK | — | ✓ | ✓ | — | ✓ your Visual C++ (x86 and x64 copies): 32-bit and 64-bit games the pack's build doesn't match exactly | ✓ your XDK | — | the project's own build |
 | Compiler ranges and suggestions | ✓ | ✓ | ✓ | ✓ (ps3dev GCC, your SDK's) | — | ✓ | — | from scratch: per source file (`try_compiler`, Settings); else the project's build | per source file (`try_compiler`, Settings) | per source file (`try_compiler`, Settings): Visual C++ 7.0 / 7.1, your XDK's own | from scratch: per source file (`try_compiler`, Settings); else the project's build | the project's build |
-| Flag search (`search_flags`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | — (the project's flags only) | per source file: every Visual C++ flag that changes code, by version (`consoles/pc/clflags.py`), swept or named (`flags=`) | per source file (the PC's catalogue) | — (the project's flags only) | the project's build |
+| Flag search (`search_flags`) | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | from scratch: per source file, every CodeWarrior flag that changes code (`consoles/gc_wii/mwflags.py`), swept or named; else the project's flags | per source file: every Visual C++ flag that changes code, by version (`consoles/pc/clflags.py`), swept or named (`flags=`) | per source file (the PC's catalogue) | — (the project's flags only) | the project's build |
 | Find better compiler settings from saved C | ✓ | ✓ | ✓ | ✓ | — project mode | ✓ | ✓ | — project mode | — project mode | — project mode | — project mode | — public builds |
 | Compiler map and the judge's survey | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ from scratch: per source file (its own compilers, nearest first); else the project's build | ✓ per source file, Rich header | the XDK build's compiler (no Rich header: one per game) | ✓ from scratch: per source file (its own compilers, nearest first); else the project's build | — |
 | Range checks: a range applies after its neighbours confirm it | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ from scratch: per source file; else the project's build | ✓ over source files | ✓ | ✓ from scratch: per source file; else the project's build | — |
@@ -686,13 +686,11 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   (`consoles/gc_wii/recover.merge_analysis`: matched functions keep their extents, names stay at their addresses);
   DS's runs `dsd` and `recover.py` again, the same way.
 
-- **Compiler map, survey, range checks and flag search on GameCube, Wii and DS** (`app/filecompilers.py`,
-  `app/rangecheck.py`, `ForkEngine.search_flags`). The map and the judge's survey work over source files where
-  `Console.file_compiler` is set: a GameCube, Wii or DS program names no compilers, so the survey tries up to six of
-  the project's own versions, nearest its own first, and range checks use the same candidates; a public fork's build
-  decides alone. Their agents are offered `compiler_map`. `search_flags` is not offered, because `Console.file_flags`
-  is `None`: start with per-file flags in dtk's `configure.py` and DS's build config, then `file_flags`/`flag_variants`
-  as PC's.
+- **Flag search on DS** (`ForkEngine.search_flags`). The map and the judge's survey work over source files where
+  `Console.file_compiler` is set (GameCube, Wii, DS: up to six of the project's own versions, nearest its own first).
+  GameCube and Wii search CodeWarrior's flags per source file now (its Object's extra_cflags in configure.py,
+  `consoles/gc_wii/mwflags.py`); DS's `Console.file_flags` is `None`: start with per-file flags in its build config,
+  then `file_flags`/`flag_variants` as GameCube's.
 
 - **Pieces of functions on ROM projects** (`Console.join_functions`, `rom/split.py`, `arch/mips.py`). DS
   (`recover.merge_pieces`), PC (`scratch.merge_pieces`) and GameCube and Wii (`consoles/gc_wii/recover.merge_pieces`,

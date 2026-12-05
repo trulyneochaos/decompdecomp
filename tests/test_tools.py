@@ -13,10 +13,12 @@ from decompnet.app.engine import RomNetwork
 
 # platform, project mode (a fork), tools that must be there, tools that must not
 CASES = [
-    ("gc", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary"},
-     {"get_class", "guess_struct", "redraft", "search_flags"}),
-    ("wii", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary"},
-     {"get_class", "guess_struct", "redraft", "search_flags"}),
+    ("gc", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary",
+               "search_flags"},
+     {"get_class", "guess_struct", "redraft"}),
+    ("wii", True, {"claim_function", "file_status", "split_file", "compiler_map", "join_functions", "report_boundary",
+                "search_flags"},
+     {"get_class", "guess_struct", "redraft"}),
     ("ps4", True, {"claim_function", "file_status"}, {"join_functions", "report_boundary", "get_class"}),
     ("nds", True, {"claim_function", "file_status", "split_file", "join_functions", "compiler_map"},
      {"report_boundary", "get_class", "guess_struct", "redraft", "search_flags"}),

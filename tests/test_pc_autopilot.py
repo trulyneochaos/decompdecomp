@@ -171,13 +171,13 @@ def test_pc_search_flags_tries_the_frame_pointer_size_and_inlining():
     rest = {f for v in pc.flag_variants([])[5:] for f in v}
     assert {"/G6", "/Gz", "/Zp1", "/GR", "/J", "/Op"} <= rest and not {"/GS-", "/hotpatch"} & rest  # (2005's)
     assert pc.flag_variants(["/Oy-"])[:2] == [["/Oy-"], []]  # the file's own first, then without it
-    assert consoles.get("gc").flag_variants(["-O4"]) == [["-O4"]] and consoles.get("gc").file_flags(None, "x") is None
+    assert consoles.get("ps4").flag_variants(["-O4"]) == [["-O4"]] and consoles.get("ps4").file_flags(None, "x") is None
 
 
 def test_pc_games_started_from_scratch_have_redraft_and_search_flags():
     assert {"redraft", "search_flags"} <= set(tools.tool_names(True, consoles.get("pc")))
     assert not {"redraft", "search_flags"} & set(tools.tool_names(True))  # a public decomp's
-    assert not {"redraft", "search_flags"} & set(tools.tool_names(True, consoles.get("gc")))
+    assert not {"redraft", "search_flags"} & set(tools.tool_names(True, consoles.get("ps4")))
 
 
 def test_a_file_with_flags_of_its_own_is_built_with_them(tmp_path, monkeypatch):

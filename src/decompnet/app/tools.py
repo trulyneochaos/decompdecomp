@@ -663,7 +663,9 @@ def build_mcp(net: RomNetwork, agent_of: Callable[[Context], tuple[Agent, str]])
         match: the flags may be what's wrong. compiler: another one to try instead of the project's. flags: only the
         ones you name ("/GS- /hotpatch", "-O3 -G0"), together and each alone; the error lists what the compiler may
         take. PC and Xbox games: the source file's flags, any Visual C++ flag that changes code (/Oy-, /O1, /Ob1,
-        /GS-, /hotpatch, /Gy, /Oi, /fp:, /arch:, /Gz, ...; never /GL); one that matches stays the file's."""
+        /GS-, /hotpatch, /Gy, /Oi, /fp:, /arch:, /Gz, ...; never /GL); one that matches stays the file's. GameCube
+        and Wii games started from scratch: the source file's CodeWarrior flags the same way (-inline deferred,
+        -O4,s, -fp_contract off, -use_lmw_stmw off, -schedule off, -sdata 0, ...)."""
         return await run(ctx, "search_flags", function=function, compiler=compiler, source=source, flags=flags)
 
     @mcp.tool(meta=ALWAYS_LOAD)

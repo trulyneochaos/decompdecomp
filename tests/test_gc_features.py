@@ -12,6 +12,7 @@ import pytest
 
 from decompnet import consoles, toolchains
 from decompnet.app.engine import RomNetwork
+from decompnet.forks import csource
 
 ROOT = Path(__file__).resolve().parent.parent
 DEMO = ROOT / "projects" / "demo-gc"
@@ -84,6 +85,26 @@ def test_check_again_analyses_once(demo):
     net, slug, _ = demo
     GC.on_start(net, slug, log=lambda *_: None)
     assert net.forks.get(slug)[1].manifest["analysis"] == GC.ANALYSIS
+
+
+def test_search_flags_finds_the_files_flags(demo):
+    net, slug, symbols = demo
+    name = _name(net, slug, symbols, "abs_s32")
+    source = csource.get(GAME_C.read_text(), "abs_s32").replace("abs_s32(", f"{name}(", 1)
+    _, fp, _ = net.forks.get(slug)
+    unit = fp.unit(net.store.one("SELECT unit FROM functions WHERE project_id=? AND name=?",
+                                 net.project_row(slug)["id"], name)["unit"])
+    assert GC.file_flags(fp, unit.source) == []
+    GC.set_file_flags(fp, unit.source, ["-O0"])  # the file built wrong: search_flags finds the project's flags back
+    fp.git("commit", "-qam", "build the file at -O0")
+    agent = net.local_agent("flags-agent")[0]
+    said = net.forks.search_flags(agent, slug, name, source=source)
+    assert "is built with them from now on" in said, said
+    assert GC.file_flags(net.forks.get(slug)[1], unit.source) == []
+    with pytest.raises(Exception, match="isn't a flag"):  # (named flags are the catalogue's, nothing else)
+        GC.flag_variants([], net.forks.get(slug)[1], unit.source, "-o /tmp/x")
+    assert GC.flag_variants([], net.forks.get(slug)[1], unit.source, "-inline deferred -O4,s")[1] == [
+        "-inline deferred", "-O4,s"]
 
 
 def test_reimport_analyses_again_and_keeps_the_work(demo):
