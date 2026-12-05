@@ -420,3 +420,47 @@ def test_a_modules_two_code_sections_get_files_of_their_own():
     assert _source_name(None, ".text", 0x80005E40) == "auto/text_80005E40.c"
     assert _source_name(None, ".text3", 0x80005E40) == "auto/text3_80005E40.c"
 
+
+def test_project_tools_read_renamed_code_sections(tmp_path):
+    """#316, past the import: an auto unit of .text3 counts as code no file covers, its extent is read from its own
+    section, and a split moves only the functions of the section it divides."""
+    from types import SimpleNamespace
+
+    from decompnet.app.forkengine import ForkEngine
+
+    rep = {"units": [{"name": "main/auto_03_80005E40_text3", "metadata": {"auto_generated": True},
+                      "functions": [{"name": "fn_80005E40"}]},
+                     {"name": "main/auto_04_80060000_rodata4", "metadata": {"auto_generated": True},
+                      "functions": [{"name": "x"}]}]}
+    assert ForkEngine._count_uncovered(rep) == {"stretches": 1, "functions": 1}
+    obj = tmp_path / "text3.o"
+    obj.write_bytes(_ppc_elf_with_function(".text3", 0x40, "fn_80005E40"))
+    syms = {"fn_80005E40": (".text3", 0x80005E40, 0x40)}
+    assert ForkEngine._text_extent(SimpleNamespace(target=obj), syms, ".text3") == (0x80005E40, 0x80005E80)
+    assert ForkEngine._text_extent(SimpleNamespace(target=obj), syms) is None  # (no .text in it)
+    rows = [{"meta": '{"symbol": "a"}'}, {"meta": '{"symbol": "b"}'}]
+    both = {"a": (".text", 0x100, 4), "b": (".text1", 0x100, 4)}
+    assert ForkEngine._going_symbols(rows, both, 0x100, 0x200, ".text1") == {"b"}
+
+
+def _ppc_elf_with_function(section_name: str, size: int, function: str) -> bytes:
+    """A big-endian PowerPC ELF object: one code section of `size` bytes and a symbol table with `function` at its
+    start."""
+    ehdr_bytes, shdr_bytes, sym_bytes = 52, 40, 16
+    shstr = b"\0" + section_name.encode() + b"\0.symtab\0.strtab\0.shstrtab\0"
+    names = {n: shstr.index(n.encode() + b"\0") for n in (section_name, ".symtab", ".strtab", ".shstrtab")}
+    strtab = b"\0" + function.encode() + b"\0"
+    symtab = bytes(sym_bytes) + struct.pack(">IIIBBH", 1, 0, size, 0x12, 0, 1)  # GLOBAL FUNC in section 1
+    body = bytes(size)
+    offsets, at = [], ehdr_bytes
+    for blob in (body, symtab, strtab, shstr):
+        offsets.append(at)
+        at += len(blob)
+    shdrs = [bytes(shdr_bytes),
+             struct.pack(">10I", names[section_name], 1, 6, 0, offsets[0], size, 0, 0, 4, 0),
+             struct.pack(">10I", names[".symtab"], 2, 0, 0, offsets[1], len(symtab), 3, 1, 4, sym_bytes),
+             struct.pack(">10I", names[".strtab"], 3, 0, 0, offsets[2], len(strtab), 0, 0, 1, 0),
+             struct.pack(">10I", names[".shstrtab"], 3, 0, 0, offsets[3], len(shstr), 0, 0, 1, 0)]
+    ehdr = (b"\x7fELF" + bytes([1, 2, 1]) + bytes(9)
+            + struct.pack(">HHIIIIIHHHHHH", 1, 20, 1, 0, 0, at, 0, ehdr_bytes, 0, 0, shdr_bytes, len(shdrs), 4))
+    return ehdr + body + symtab + strtab + shstr + b"".join(shdrs)
