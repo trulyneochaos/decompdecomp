@@ -565,7 +565,7 @@ def api_tool_schemas(fork: bool = False, names: list[str] | None = None) -> list
         "split_file": ("Divide a source file at a function: it and the rest of the file's code (and data from the given "
                        "offsets) go to a new file, with the file's compiler (DS: then try_compiler can give the new "
                        "file its own). Kept only if the game still builds identically.",
-                       s(path=st("file", True), at=st("function name or .text offset", True),
+                       s(path=st("file", True), at=st("function name, or its offset (0x1A0, or .text3:0x1A0)", True),
                          new_name=st("new file path (optional)"), data=st("e.g. .rodata:0x88 .data:0x28 (optional)"))),
     }
     if fork:

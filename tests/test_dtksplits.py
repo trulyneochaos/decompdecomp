@@ -479,3 +479,22 @@ def test_project_tools_read_renamed_code_sections(tmp_path):
     both = {"a": (".text", 0x100, 4), "b": (".text1", 0x100, 4)}
     assert ForkEngine._going_symbols(rows, both, 0x100, 0x200, ".text1") == {"b"}
 
+
+def test_split_file_is_told_which_code_section_an_offset_is_in():
+    """A module's file can hold code of two sections at the same offsets (.text and .text1 both start at 0): an offset
+    in both is refused until the agent says which (.text1:0x40); a symbol or a section's offset says it already."""
+    from decompnet.app.forkengine import ForkEngine
+    from decompnet.network import NetworkError
+
+    sections = {".text": (0, 0x100), ".text1": (0, 0x80), ".data": (0, 0x20)}
+    codes = [".text", ".text1"]
+    syms = {"fn_3_40": (".text1", 0x40, 8), "lbl_3_10": (".data", 0x10, 4)}
+    point = ForkEngine._split_point
+    assert point("a.c", sections, codes, syms, ".text1:0x40") == (".text1", 0x40)
+    assert point("a.c", sections, codes, syms, "fn_3_40") == (".text1", 0x40)
+    assert point("a.c", sections, codes, syms, "0xC0") == (".text", 0xC0)  # only .text holds it
+    assert point("a.c", sections, codes, syms, "lbl_3_10") is None  # not code: looked up as a function
+    with pytest.raises(NetworkError, match="say which, as .text:0x40"):
+        point("a.c", sections, codes, syms, "0x40")
+    with pytest.raises(NetworkError, match="has no .data code"):
+        point("a.c", sections, codes, syms, ".data:0x10")

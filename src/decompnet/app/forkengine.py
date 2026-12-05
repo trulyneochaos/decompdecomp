@@ -1601,6 +1601,28 @@ class ForkEngine:
         log(f"{len(made)} new source files; {n} more functions can be decompiled")
         return {"created": plan["create"], "split": [i[1] for i in plan["split"]], "functions": n}
 
+    @staticmethod
+    def _split_point(rel: str, sections: dict, codes: list[str], syms: dict, at: str) -> tuple[str | None, int] | None:
+        """(code section, address) where split_file divides `rel`, from what an agent gave as `at`: a symbol of
+        symbols.txt, an offset of one code section (.text1:0x40), or an offset (0x40; its section is the code section
+        holding it, said by the caller). None: a name to look up as the app knows its functions."""
+        where = at.strip()
+        named = re.fullmatch(r"(\.\w+):(?:0x)?([0-9A-Fa-f]+)", where)
+        if named:
+            if named.group(1) not in codes:
+                raise NetworkError(f"{rel} has no {named.group(1)} code (it has {', '.join(codes)})")
+            return named.group(1), int(named.group(2), 16)
+        if where in syms and syms[where][0] in codes:
+            return syms[where][0], syms[where][1]
+        if not re.fullmatch(r"(?:0x)?[0-9A-Fa-f]+", where):
+            return None
+        addr = int(where, 16)
+        holding = [c for c in codes if sections[c][0] < addr < sections[c][1]]
+        if len(holding) > 1:  # a module's sections each start at offset 0: its .text and .text1 can both hold it
+            raise NetworkError(f"0x{addr:X} is in {rel}'s {' and '.join(holding)}: say which, as "
+                               f"{holding[0]}:0x{addr:X}, or give the function's name")
+        return (holding[0] if holding else None), addr
+
     def split_file(self, agent: Agent | None, slug: str, path: str, at: str, new_name: str = "", data: str = "") -> str:
         """Divide a source file in two at a function: it and everything after it in the file's code go to a new file
         (with their C), and so do the parts of the data sections named in `data` (".rodata:0x88 .data:0x28": where the
@@ -1639,18 +1661,14 @@ class ForkEngine:
         if not codes:
             raise NetworkError(f"{rel} has no code to split")
         syms = dtksplits.symbols(mod.symbols)
-        where = at.strip()
-        code = None
-        if where in syms and syms[where][0] in codes:
-            code, addr = syms[where][0], syms[where][1]
-        elif re.fullmatch(r"(?:0x)?[0-9A-Fa-f]+", where):
-            addr = int(where, 16)
-        else:
+        point = self._split_point(rel, f.sections, codes, syms, at)
+        if point is None:
             try:
                 fn_row = self._fn(slug, at)
-                code, addr = syms[self._meta(fn_row).get("symbol")][:2]
+                point = syms[self._meta(fn_row).get("symbol")][:2]
             except (NetworkError, KeyError):
                 raise NetworkError(f"`{at}` isn't a function of {rel}: give its name or {codes[0]} offset") from None
+        code, addr = point
         code = code if code in codes else next((c for c in codes if f.sections[c][0] < addr < f.sections[c][1]),
                                                codes[0])
         lo, hi = f.sections[code]
