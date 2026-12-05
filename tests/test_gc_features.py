@@ -4,13 +4,14 @@ while the game rebuilds byte for byte. Needs CodeWarrior, dtk and the rest of th
 skipped without them, as in CI."""
 
 import json
+import re
 import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
-from decompnet import consoles, seeds, toolchains
+from decompnet import consoles, seeds, structs, toolchains
 from decompnet.app.engine import RomNetwork
 from decompnet.forks import csource
 
@@ -154,3 +155,15 @@ def test_reimport_analyses_again_and_keeps_the_work(demo):
     assert GC.function_extent(fp, tick) == (start, size), said
     assert GC.function_extent(fp, f"fn_{start + 0x10:08X}") is None
     assert GC.function_extent(fp, "abs_value") is not None
+
+
+def test_struct_layouts_from_the_program(demo):
+    net, slug, symbols = demo
+    fp = net.forks.get(slug)[1]
+    found = GC.structs(fp)
+    name = _name(net, slug, symbols, "entity_update_physics")
+    arg0 = found.type_of((structs.ARGUMENT, found.symbols[name], 0))
+    assert arg0 is not None and found.layout(arg0).fields
+    said = net.forks.guess_struct(slug, name, "arg0")
+    assert f"S_{name}_arg0" in said and "unk_" in said, said
+    assert re.search(r"No C\+\+ classes", net.forks.get_class(slug))  # (the demo is C: no vtables)

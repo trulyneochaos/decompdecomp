@@ -1,6 +1,8 @@
-"""C++ classes, recovered from the game's own machine code (MIPS: PS2, N64, read here; x86: PC programs, from what
-arch/x86_fields.py says each function does, `from_facts`), and what agents read about them (also for the classes a
-PC program's run-time type information names: consoles/pc/rtti.py makes the same Classes, and adds the fields).
+"""C++ classes, recovered from the game's own machine code (MIPS: PS2, N64, read here; x86: PC programs, and PowerPC:
+GameCube and Wii programs, from what arch/x86_fields.py and arch/ppc_fields.py say each function does, `from_facts`),
+and what agents read about them (also for the classes a PC program's run-time type information names:
+consoles/pc/rtti.py makes the same Classes, and adds the fields; CodeWarrior's names them on GameCube and Wii,
+consoles/gc_wii/program.py).
 
 Agents matched 7% of a PS2 game's functions that make virtual calls against 62% of the rest: without the class
 layouts, every `this->field` is a guess. The code holds most of what a layout is:
@@ -43,8 +45,8 @@ _MAX_SLOTS = 400
 # functions in a row is its compiler's: the others stop at a header word, or skip slots. (Not measured from virtual
 # calls: C's tables of function pointers, as in RenderWare, are called the same way from offset 0.)
 _LAYOUTS = ((8, 4), (0, 4), (12, 8))
-WHERE = ("get_class reads MIPS games' code (PlayStation 2, PlayStation Portable, PlayStation, N64) and PC programs' "
-         "(their run-time type information too), for now")  # where there are classes to find (said where there aren't)
+WHERE = ("get_class reads MIPS games' code (PlayStation 2, PlayStation Portable, PlayStation, N64), PC programs' "
+         "(their run-time type information too) and GameCube and Wii programs' (their main program), for now")  # where there are classes to find (said where there aren't)
 
 
 @dataclass

@@ -6,7 +6,7 @@ most of a layout: a function that loads a halfword at arg0+0x22 says arg0 points
 0x22, and every function that is handed the same pointer says more about the same struct.
 
 How the guess is made:
-- the processor's reader (arch/: `Arch.field_accesses`, MIPS and x86) goes through each function once and says what
+- the processor's reader (arch/: `Arch.field_accesses`, MIPS, x86 and PowerPC) goes through each function once and says what
   it does with pointers: the loads and stores through its arguments, through words loaded from them (a pointer
   field: the struct it points to is a type too), through globals and through what callees return; which pointer it
   passes as which argument of which callee, what it returns, and which pointers it stores into fields;

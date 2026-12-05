@@ -13,7 +13,7 @@ import pytest
 
 from decompnet import arch, consoles, structs, toolchains
 from decompnet.app.engine import RomNetwork
-from decompnet.arch import mips_fields
+from decompnet.arch import mips_fields, ppc_fields
 
 ZERO, V0, V1, A0, A1, S0, GP, SP, RA = 0, 2, 3, 4, 5, 16, 28, 29, 31
 LW, LH, LHU, LB, SB, SW, SH, LWC1, ADDIU, LUI, BNE = 0x23, 0x21, 0x25, 0x20, 0x28, 0x2B, 0x29, 0x31, 0x09, 0x0F, 0x05
@@ -174,7 +174,8 @@ def test_the_types_agents_gave_an_argument_in_matched_code():
 def test_mips_has_the_reader():
     mips = arch.get("mips")
     assert arch.STRUCTS in mips.features and mips.field_accesses is mips_fields.read_facts
-    assert arch.get("ppc").field_accesses is None
+    assert arch.get("ppc").field_accesses is ppc_fields.read_facts  # (GameCube, Wii: consoles/gc_wii/program.py)
+    assert arch.get("ppc64").field_accesses is None
 
 
 def test_a_header_gives_a_types_definition():

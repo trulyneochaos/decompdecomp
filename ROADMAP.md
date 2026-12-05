@@ -28,7 +28,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Machine drafts (m2c, Ghidra for x86) | ✓ | ✓ | ✓ | — | ✓ Ghidra | ✓ | ✓ (m2c `gba-gcc-c`) | ✓ | ✓ Ghidra | ✓ Ghidra | — (no assembly to read) | by architecture |
 | Autopilot: free matches from drafts | ✓ | ✓ | ✓ | twins only | — | ✓ | ✓ (demo: 34 matches) | ✓ | ✓ exact drafts of tiny shapes (32-bit); Ghidra's made compilable | ✓ as PC | twins only (no drafts yet) | ✓ dtk-template (m2c drafts) |
 | Drafts follow the header, made in the background; `redraft` | ✓ | ✓ | ✓ | — | — | ✓ | ✓ (m2c and `redraft`) | ✓ (m2c from dtk's assembly with the headers' declarations it uses; `redraft`) | ✓ Ghidra's | ✓ Ghidra's | — | — |
-| C++ methods drafted as `Class::method` | — | — | ✓ | — | — | ✓ | — | — | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — | — |
+| C++ methods drafted as `Class::method` | — | — | ✓ | — | — | ✓ | — | ✓ (classes of the main program: `arch/ppc.py`'s rewrite of m2c's draft) | ✓ (RTTI, and classes from the vtables constructors store) | ✓ (RTTI, vtables) | — | — |
 | Twins: free matches from identical code | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ (ran; no pairs in demo) | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Permuter on near misses | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hand-written assembly set aside | ✓ | ✓ | ✓ | ✓ (`sc` stubs) | — | ✓ | ✓ (`_call_via` helpers, `svc`/`swi` stubs) | ✓ | Visual C++'s exception-handling stubs (64-bit: the funclets its exception data names) | Visual C++'s exception-handling stubs | BIOS call stubs, pieces of functions | MIPS, PowerPC, ARM's BIOS stubs and pieces of functions |
@@ -44,8 +44,8 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Find better compiler settings from saved C | ✓ | ✓ | ✓ | ✓ | — project mode | ✓ | ✓ | — project mode | — project mode | — project mode | — project mode | — public builds |
 | Compiler map and the judge's survey | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ from scratch: per source file (its own compilers, nearest first); else the project's build | ✓ per source file, Rich header | the XDK build's compiler (no Rich header: one per game) | ✓ from scratch: per source file (its own compilers, nearest first); else the project's build | — |
 | Range checks: a range applies after its neighbours confirm it | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ from scratch: per source file; else the project's build | ✓ over source files | ✓ | ✓ from scratch: per source file; else the project's build | — |
-| C++ classes from the code (`get_class`) | ✓ | ✓ | ✓ | — | — | ✓ | — | — | ✓ (named by RTTI where the program has it) | ✓ (RTTI where the program has it) | — | — |
-| Struct layouts from loads and stores (`guess_struct`) | ✓ | ✓ | ✓ | — | — | ✓ | — | — | ✓ | ✓ | — | — |
+| C++ classes from the code (`get_class`) | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ the main program (named by CodeWarrior's run-time type information or the vtable's symbol); — REL modules | ✓ (named by RTTI where the program has it) | ✓ (RTTI where the program has it) | — | — |
+| Struct layouts from loads and stores (`guess_struct`) | ✓ | ✓ | ✓ | — | — | ✓ | — | ✓ the main program; — REL modules | ✓ | ✓ | — | — |
 | The game's own debug symbols: names, types, prototypes | — | — | ✓ symbol table, STABS, DWARF 1; the compiler of each object file | names (types and prototypes: —) | — | ✓ symbol table, DWARF 1 | — | — | ✓ PDB (Visual C++ 6.0's PDB 2.0, MSF 7.00), linker map, COFF symbols (64-bit games': untested) | — (an XBE has none) | — | — |
 | Twins across your games | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ (between project-mode games; not run on two GameCube games yet) | ✓ (between PC projects) | ✓ (as PC's; not run on two Xbox games yet) | ✓ (between project-mode games; not run on two DS games yet) | — |
 | Named Claude accounts, assigned per helper; recorded usage per account | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
@@ -79,11 +79,10 @@ Where to start on a gap:
   it `cplusplus` in `toolchains.toml` would give them method drafts, as the PS2's compilers already do.
 - **Public project build prerequisite hints** run in `ForkProject.run` for public checkouts. The other columns
   describe starting a game from scratch and do not use public-project setup.
-- **PowerPC (GameCube, Wii) and ARM (DS) readers.** For these processors, class recovery and struct layouts would
-  work on a project's objects in fork mode, not on a ROM; the readers are the part to write (CodeWarrior's vtable
-  pointer is often not at offset 0). x86 has its reader (`arch/x86_fields.py`): PC classes and struct layouts come
-  from it (`Console.classes`, `Console.structs`); PowerPC and ARM readers (`arch/ppc.py`, `arch/arm.py`, their
-  `Arch.field_accesses`) would give GameCube, Wii and DS the same through those parts.
+- **ARM (DS) reader.** Class recovery and struct layouts would work on a project's objects in fork mode, not on a
+  ROM; the reader is the part to write. x86 and PowerPC have theirs (`arch/x86_fields.py`, `arch/ppc_fields.py`): PC,
+  GameCube and Wii classes and struct layouts come from them (`Console.classes`, `Console.structs`); an ARM reader
+  (`arch/arm.py`'s `Arch.field_accesses`) would give DS the same through those parts.
 - **Xbox** shares the Windows PC column's code (`consoles/xbox/` only makes the program); a gap there is usually
   a PC gap.
 - **Windows PC**: autopilot's Ghidra drafts compile, but rarely match beyond the tiny shapes exact drafts cover:
@@ -676,10 +675,9 @@ no drafts, and the DS latest/best attempt switch (PR #254). The rest:
   (`ForkProject.unit(...).target`) or write a temporary `.s` for m2c, and the same plan works. The DS autopilot's "no
   drafts" guard is in progress this round.
 
-- **C++ methods as `Class::method` on GameCube, Wii and DS.** The rewrite is `Arch.method_draft`, which only x86 has
-  (`arch/x86.py`), and the class reader is MIPS and x86 (`classes.py`); both need the PowerPC/ARM readers in "C++
-  classes and struct layouts for PowerPC and ARM" below. Then `_method_draft` (`app/forkengine.py`) and the brief's
-  class lines work without a console-specific branch.
+- **C++ methods as `Class::method` on DS.** The rewrite is `Arch.method_draft` (x86's for Ghidra's drafts, PowerPC's
+  for m2c's), and the class reader needs the ARM reader in "C++ classes and struct layouts for ARM" below. Then
+  `_method_draft` (`app/forkengine.py`) and the brief's class lines work without a console-specific branch.
 
 - **Reimport on DS** (`Console.reimport`). PC's and GameCube's and Wii's analyse the game again and keep the work
   (`consoles/gc_wii/recover.merge_analysis`: matched functions keep their extents, names stay at their addresses);
@@ -909,13 +907,13 @@ class and the parameter types, so carrying them over gives agents real signature
 constants they use, spread the pairs through the call graph, and let the user approve the names in bulk (as boundary
 reports are approved now). Names only: matching is unaffected. It also names the classes `get_class` finds.
 
-### C++ classes and struct layouts for PowerPC and ARM
+### C++ classes and struct layouts for ARM
 
-The class recovery reads MIPS and x86 (Windows PC: RTTI's names, the classes of code built without it, and their
-fields: done), and struct layouts read MIPS and x86 loads and stores. Left: GameCube and Wii (CodeWarrior: the vtable
-pointer often isn't at offset 0) with a PowerPC reader, and DS with an ARM one, in fork mode: a class reader and the
-processor's `Arch.field_accesses` (`arch/ppc.py`, `arch/arm.py`), which `classes.from_facts` and `structs.py` use as
-x86's do (`arch/x86_fields.py`). GBA gains the ARM reader too. Until then their agents aren't offered `get_class` or
+The class recovery reads MIPS, x86 (Windows PC: RTTI's names, the classes of code built without it, and their
+fields) and PowerPC (GameCube and Wii: `arch/ppc_fields.py`, named by CodeWarrior's run-time type information,
+`consoles/gc_wii/program.py`), and struct layouts read their loads and stores. Left: DS with an ARM reader, in fork
+mode: the processor's `Arch.field_accesses` (`arch/arm.py`), which `classes.from_facts` and `structs.py` use as x86's
+and PowerPC's do. GBA gains the ARM reader too. Until then their agents aren't offered `get_class` or
 `guess_struct`.
 
 ### A modding-ready check for the export

@@ -8,6 +8,7 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
 - sdklib.py: the SDK's library code in the game, found from the user's SDK or another decomp, set aside and named.
 - recover.py: dtk's symbols.txt read and changed: function ends and joins agents agree on, the pieces dtk's analysis
   cut off joined back (on Check again, `ANALYSIS`), and a new analysis merged in (Reimport).
+- program.py: the C++ classes and struct layouts of the game's main program (arch/ppc_fields.py).
 - guides/mwcc.md: what agents read about matching CodeWarrior's code.
 
 dtk projects someone published are forked like any public decomp: forks/ reads their layout (forks/dtksplits.py).
@@ -69,6 +70,14 @@ def _remove_tree(path: Path) -> None:
         func(p)
     if path.exists():
         shutil.rmtree(path, onexc=writable)
+
+
+def _version(fp) -> str | None:
+    """The game version a project's config is for: its manifest's, or a public decomp's one config folder."""
+    if version := (fp.manifest or {}).get("version"):
+        return version
+    found = sorted(p.parent.name for p in (fp.root / "config").glob("*/symbols.txt"))
+    return found[0] if len(found) == 1 else None
 
 
 def _reader(root: Path, version: str):
@@ -435,6 +444,20 @@ class GameCube(Console):
 
         manifest = fp.manifest or {}
         return scratch.file_ranges(fp.root, manifest["version"], fp.src_dir()) if _from_scratch(manifest) else {}
+
+    def classes(self, fp):
+        """The classes of the game's main program (program.py: the vtables its constructors store, named by
+        CodeWarrior's run-time type information or the vtable's symbol); None without the program or its symbols."""
+        from . import program
+
+        version = _version(fp)
+        return program.classes_for(fp.root, version) if version else None
+
+    def structs(self, fp):
+        from . import program
+
+        version = _version(fp)
+        return program.structs_for(fp.root, version) if version else None
 
     own_tools = frozenset({"redraft", "search_flags"})  # (drafts follow the headers: forkengine's m2c drafts)
 

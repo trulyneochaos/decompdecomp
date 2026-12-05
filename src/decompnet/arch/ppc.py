@@ -12,6 +12,8 @@ SDK's headers (OSInitFastCast's asm block, in HuSysInit), and an agent matches t
 
 from __future__ import annotations
 
+import re
+
 import capstone
 
 RELOC_MASKS = {  # relocation type -> (byte offset from r_offset, length, big-endian bitmask to clear)
@@ -127,6 +129,29 @@ def asm_reason(code: bytes, big_endian: bool = True, **_facts) -> str | None:
                 return f"reads r{r} before setting it: compiled code receives nothing there"
         written.update(writes)
     return None
+
+
+# m2c's line that starts a function: `void *fn_80012345(void *arg0, s32 arg1) {`
+_M2C_SIGNATURE = r"^(?P<ret>[^\n]*?)\b{key}\((?P<params>[^()\n]*)\) \{{$"
+_CPP_NAME = re.compile(r"[A-Za-z_]\w*(?:::[A-Za-z_]\w*)*")
+
+
+def method_draft(draft: str, key: str, cls: str, name: str, role: str, why: str) -> str | None:
+    """m2c's draft of a function known as a method of `cls` (`role`: "virtual function 3", found from `why`), shown as
+    C++: `cls::name(...)` with `this`. CodeWarrior hands a method `this` in r3, its first argument, which m2c calls
+    arg0 (a pointer). None when that can't be done: no signature found, a first argument that isn't a pointer, or a
+    class name that isn't a plain C++ name (a template's)."""
+    found = re.search(_M2C_SIGNATURE.format(key=re.escape(key)), draft, re.M)
+    if not found or not _CPP_NAME.fullmatch(cls):
+        return None
+    params = [p.strip() for p in found.group("params").split(",") if p.strip() not in ("", "void")]
+    if not params or "*" not in params[0]:
+        return None
+    this = re.search(r"(\w+)\s*$", params.pop(0)).group(1)
+    body = re.sub(rf"\b{re.escape(this)}\b", "this", draft[found.end():])
+    note = (f"/* C++: {name} is {role} of class {cls}, found from {why}.\n"
+            f"   A method gets `this` in r3: m2c called it {this}; get_class has the class. */")
+    return f"{draft[:found.start()]}{note}\n{found.group('ret')}{cls}::{name}({', '.join(params)}) {{{body}"
 
 
 _SAVED = range(14, 32)  # r14-r31 (and f14-f31): a function saves them before it uses them, never reads them first

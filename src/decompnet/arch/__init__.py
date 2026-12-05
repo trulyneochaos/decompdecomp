@@ -13,7 +13,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Any
 
-from . import arm, mips, mips_fields, ppc, ppc64, x86, x86_fields
+from . import arm, mips, mips_fields, ppc, ppc64, ppc_fields, x86, x86_fields
 
 # What decompdecomp's readers can do with a processor's code (each is a module of its own that reads MIPS, and some
 # x86):
@@ -58,7 +58,9 @@ ARCHES = [
          frozenset({COMPILER_MAP, CLASSES, BOUNDARIES, STRUCTS}), mips_fields.read_facts,
          variants={mips.ALLEGREX: mips.allegrex_lines}, is_padding=mips.is_padding,
          ends_in_delay_branch=mips.ends_in_delay_branch),
-    Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, is_padding=ppc.is_padding),
+    # (GameCube, Wii: project mode, where a console reads its program for classes and structs: consoles/gc_wii/)
+    Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, features=frozenset({CLASSES, STRUCTS}),
+         field_accesses=ppc_fields.read_facts, method_draft=ppc.method_draft, is_padding=ppc.is_padding),
     Arch("ppc64", "PowerPC64", ppc64.CAPSTONE, ppc64.RELOC_MASKS, ppc64.asm_reason, features=frozenset({BOUNDARIES}), is_padding=ppc.is_padding),
     Arch("x86", "x86", x86.CAPSTONE, x86.RELOC_MASKS, features=frozenset({CLASSES, STRUCTS}),
          field_accesses=x86_fields.read_facts, float_operands=x86.float_operands, method_draft=x86.method_draft, is_padding=x86.is_padding),

@@ -251,11 +251,11 @@ def test_get_class_in_a_pc_project_names_classes_and_their_methods(tmp_path):
 def test_get_class_says_where_it_reads_classes_on_a_console_without_them(tmp_path):
     net, root, cfg = _project(tmp_path)
     with net.store.tx() as db:
-        db.execute("UPDATE projects SET config=? WHERE slug='game'", (json.dumps({**cfg, "platform": "gc"}),))
-    assert consoles.get("gc").classes(ForkProject(root)) is None
-    with pytest.raises(NetworkError, match="and PC programs'"):
+        db.execute("UPDATE projects SET config=? WHERE slug='game'", (json.dumps({**cfg, "platform": "ps4"}),))
+    assert consoles.get("ps4").classes(ForkProject(root)) is None
+    with pytest.raises(NetworkError, match="PC programs'"):
         net.get_class("game", "")
-    with pytest.raises(NetworkError, match="guess_struct reads MIPS, x86 code for now, not this project's"):
+    with pytest.raises(NetworkError, match="guess_struct reads MIPS, PowerPC, x86 code for now, not this project's"):
         net.guess_struct("game", f"@func_{DERIVED_H:08X}@8", "this")
 
 

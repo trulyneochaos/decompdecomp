@@ -152,12 +152,12 @@ class Console:
 
     @property
     def reads_classes(self) -> bool:
-        """Whether its processor's code has C++ classes to read (arch.CLASSES: MIPS and x86)."""
+        """Whether its processor's code has C++ classes to read (arch.CLASSES: MIPS, x86 and PowerPC)."""
         return arch.CLASSES in self.features
 
     @property
     def reads_structs(self) -> bool:
-        """Whether its processor's code has struct layouts to read (arch.STRUCTS: MIPS and x86)."""
+        """Whether its processor's code has struct layouts to read (arch.STRUCTS: MIPS, x86 and PowerPC)."""
         return arch.STRUCTS in self.features
 
     @property
