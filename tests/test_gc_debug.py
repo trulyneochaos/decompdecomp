@@ -51,6 +51,18 @@ def test_a_map_is_read():
         ("OSInit", 0x800032BC, 0x20, "OSInit.c", "os.a")]
 
 
+def test_a_map_naming_functions_by_their_signatures_is_read():
+    """A Wii game's map names a function by its whole signature, spaces and all, then a tab and its object; a map
+    written with spaces alone still gives one-word names."""
+    text = (".text section layout\n"
+            "  00000054 000144 80006974  4 drawCallback(J2DOrthoGraph &, void *) \td_home_button.o \n"
+            "  00000198 000078 80006ab8  4 dHomeButton_c::create_(int, void *) \td_home_button.o \n"
+            "  000001c0 00001c 80006b40  4 abs_s32 game.o\n")
+    assert [(e["name"], e["addr"], e["object"]) for e in debuginfo.parse_map(text)] == [
+        ("drawCallback(J2DOrthoGraph &, void *)", 0x80006974, "d_home_button.o"),
+        ("dHomeButton_c::create_(int, void *)", 0x80006AB8, "d_home_button.o"), ("abs_s32", 0x80006B40, "game.o")]
+
+
 def _project(tmp_path: Path) -> Path:
     config = tmp_path / "config" / "GTEST01"
     config.mkdir(parents=True)

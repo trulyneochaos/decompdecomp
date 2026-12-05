@@ -20,11 +20,14 @@ from pathlib import Path
 
 CODE = re.compile(r"^\.(init|text\d*)$")
 MAX_MAP = 64 << 20  # a bigger file isn't a map
+MAX_MAPS = 4096  # maps read from one disc
 MIN_FITS = 8  # functions a map must place where dtk found them, at their size, to be the game's
 _LAYOUT = re.compile(r"^(\.\w+) section layout\s*$")
 # "  00000000 000088 80005940 00000980  4 main \tmain.o" (newer: with a file offset), or without it (GC 1.x)
+# the name runs to the tab before the object file: a map can name a function by its whole signature, spaces and all
+# ("dHomeButton_c::create_(int, void *)", a Wii game's)
 _ENTRY = re.compile(r"^\s+([0-9A-Fa-f]{8})\s+([0-9A-Fa-f]{6,8})\s+([0-9A-Fa-f]{8})(?:\s+[0-9A-Fa-f]{8})?"
-                    r"\s+(\d+)\s+(\S+)\s*(.*)$")
+                    r"\s+(\d+)\s+([^\t]+?)\s*(?:\t\s*(.*))?$")
 _NAME = re.compile(r"^[^\s\"'=;]+$")  # what symbols.txt takes as a name without quoting
 
 
@@ -42,8 +45,10 @@ def parse_map(text: str) -> list[dict]:
         e = _ENTRY.match(line)
         if not e or e.group(5).startswith(".") or not int(e.group(2), 16) or e.group(3) == "00000000":
             continue
-        where = e.group(6).split()
-        out.append({"name": e.group(5), "section": section, "addr": int(e.group(3), 16), "size": int(e.group(2), 16),
+        name, where = e.group(5), (e.group(6) or "").split()
+        if e.group(6) is None:  # no tab before the object (a map written with spaces): the name is one word
+            name, *where = name.split()
+        out.append({"name": name, "section": section, "addr": int(e.group(3), 16), "size": int(e.group(2), 16),
                     "object": where[-1] if where else "", "library": where[0] if len(where) > 1 else ""})
     return out
 
@@ -62,11 +67,19 @@ def map_files(game: Path) -> list[tuple[str, str]]:
             found = [p for p in scratch.vfs_list(game) if p.lower().endswith(".map")]
         except ForkError:
             return []
+        found = found[:MAX_MAPS]  # (a Wii game ships one per module: 759, the program's among them)
         with tempfile.TemporaryDirectory(prefix="decompwtf-maps-") as tmp:
-            for i, inner in enumerate(found[:16]):
+            unique = len({Path(p).name for p in found}) == len(found)
+            try:
+                if unique:  # all at once; else one folder each (two maps may share a name in different folders)
+                    scratch.vfs_copy(game, found, Path(tmp) / "all")
+            except ForkError:
+                return []
+            for i, inner in enumerate(found):
                 try:
-                    scratch.vfs_copy(game, [inner], Path(tmp) / str(i))
-                    path = Path(tmp) / str(i) / Path(inner).name
+                    if not unique:
+                        scratch.vfs_copy(game, [inner], Path(tmp) / str(i))
+                    path = Path(tmp) / ("all" if unique else str(i)) / Path(inner).name
                     if path.stat().st_size < MAX_MAP:
                         out.append((inner, path.read_text(encoding="utf-8", errors="replace")))
                 except (ForkError, OSError):
