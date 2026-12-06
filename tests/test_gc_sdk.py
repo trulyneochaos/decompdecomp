@@ -260,6 +260,30 @@ def test_another_projects_library_target_objects_are_preferred(tmp_path):
 # ------------------------------------------------------------------ the demo's objects as another decomp's libraries
 
 @pytest.mark.skipif(DEMO_SKIP, reason="needs CodeWarrior (mwcc, proprietary)")
+def test_another_decomp_of_the_same_game_gives_only_its_library_sources(tmp_path, monkeypatch):
+    """A second import of a Wii game, its objects all stand-ins, gave the first 17,188 of its 18,229 functions as "the
+    SDK's library code" (none of its objects were under a library's name, so all of them counted). Another decomp of
+    the same game, in any region, gives only its library sources; another game's decomp still gives its objects."""
+    from types import SimpleNamespace
+
+    from decompnet.consoles import gc_wii
+
+    own, again, japan, other = (tmp_path / n for n in ("own", "again", "japan", "other"))
+    for root, gid in ((own, "RO3EXJ"), (again, "RO3EXJ"), (japan, "RO3J01"), (other, "GZLE01")):
+        (root / "config" / gid).mkdir(parents=True)
+    rows = [{"root": str(r), "config": json.dumps({"platform": "wii"})} for r in (own, again, japan, other)]
+    net = SimpleNamespace(store=SimpleNamespace(all=lambda *_: rows))
+    used, compiled = [], []
+    monkeypatch.setattr(sdklib, "target_objects", lambda root: [root / "build" / "x.o"])
+    monkeypatch.setattr(sdklib, "source_files", lambda root: [root / "libs" / "a.c"] if root != own else [])
+    monkeypatch.setattr(sdklib, "set_aside_objects", lambda *a, owner="", **k: used.append(owner))
+    monkeypatch.setattr(sdklib, "set_aside_sources", lambda root, v, dol, sources, *a, **k: compiled.extend(sources))
+    gc_wii._set_aside_library_code(net, own, "RO3EXJ", b"dol", set())
+    assert used == ["other"]
+    assert compiled == [again / "libs" / "a.c", japan / "libs" / "a.c"]
+    assert gc_wii.same_game("RO3EXJ", japan) and not gc_wii.same_game("RO3EXJ", other)
+
+
 def test_a_projects_library_sources_are_named_and_set_aside(tmp_path, monkeypatch):
     dol, functions = _demo()
     config = tmp_path / "config" / "DEMO"
