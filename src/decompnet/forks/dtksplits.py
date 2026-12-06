@@ -16,7 +16,8 @@ from pathlib import Path
 import yaml
 
 _FILE = re.compile(r"^(\S.*?):\s*$")
-_RANGE = re.compile(r"^\s+(\.\S+)\s+start:(0x[0-9A-Fa-f]+)\s+end:(0x[0-9A-Fa-f]+)(.*)$")
+# a section's range in a file: .text, .rodata... and extab and extabindex, C++'s exception tables, which have no dot
+_RANGE = re.compile(r"^\s+(\S+)\s+start:(0x[0-9A-Fa-f]+)\s+end:(0x[0-9A-Fa-f]+)(.*)$")
 _STRING = re.compile(r'"(?:[^"\\]|\\.)*"|\'(?:[^\'\\]|\\.)*\'')
 _OBJ_ENTRY = re.compile(r'\bObject\(\s*(NonMatching|Matching|Equivalent|MatchingFor\([^()]*\))\s*,\s*"([^"]+)"', re.S)
 

@@ -651,3 +651,17 @@ def test_the_runtimes_table_entries_are_kept_by_the_link(tmp_path):
     assert _keep_runtime_entries(tmp_path, "RMGE01") == ["__init_cpp_exceptions_reference"]
     assert "force_active:\n- _MetroTRK_Has_Framing\n- __init_cpp_exceptions_reference\nmodules:\n" in \
         (config / "config.yml").read_text(encoding="utf-8")
+
+
+def test_a_files_exception_tables_are_its_sections():
+    """A C++ file's extab and extabindex ranges (no dot in their names, as dtk writes them for a Wii game's code) are
+    sections of the file like its .text, not attributes, and come back out in the file's order."""
+    text = ("Sections:\n\textab       type:rodata align:32\n\textabindex  type:rodata align:32\n"
+            "\t.text       type:code align:32\n\nauto/text_801BA0C4.c:\n\textab       start:0x80019FA8 end:0x80019FB0\n"
+            "\textabindex  start:0x8003C798 end:0x8003C7A4\n\t.text       start:0x801BA0C4 end:0x801BA108\n")
+    splits = dtksplits.Splits.parse(text)
+    f = splits.files[0]
+    assert f.sections == {"extab": (0x80019FA8, 0x80019FB0), "extabindex": (0x8003C798, 0x8003C7A4),
+                          ".text": (0x801BA0C4, 0x801BA108)}
+    assert f.attrs == []
+    assert splits.render().rstrip("\n") == text.rstrip("\n")

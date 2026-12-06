@@ -162,6 +162,19 @@ Where to start on a gap:
   and on Super Mario Galaxy's split target objects against Little King's Story: 3,632 of its functions matched, 3,011
   of them named (JSystem, AudioLib, nw4r, RVL, Runtime). No real SDK copy was on the machine this was written on.
 
+- **Wii games with many modules import and rebuild byte for byte.** Three Wii games were imported from their
+  discs and rebuilt: one with a single program, one with 5 modules, one with 759. Each failure along the way is
+  fixed where every GameCube and Wii game goes through it:
+  - modules compressed with Nintendo's LZ (`.rel.LZ`) are read through dtk's `:nlzss`;
+  - a module's two code sections get source files of their own, and its overlapping functions are repaired in its
+    own config, told apart by the names dtk really gives them;
+  - sections dtk names alike in a module (two `.rodata`) get CodeWarrior's names by their REL index, so it links;
+  - a word of data dtk takes for an address across a symbol's start is blocked, and the import goes on;
+  - the link keeps the runtime's constructor and destructor table entries (`force_active`), which it stripped from
+    the program, leaving it 32 bytes short;
+  - a C++ file's exception tables (`extab`, `extabindex`) are read as its sections, so `split_file` moves them with
+    their functions.
+
 - **decompdecomp on a server: `decomp serve` and its TUI.** A machine with no desktop runs the whole app (the
   server, the agents, the autopilot, updates) with no window and no tray icon, in the foreground of a terminal
   (`screen` or `tmux`). In the window's place: a text front end in that terminal (projects, the function map with
