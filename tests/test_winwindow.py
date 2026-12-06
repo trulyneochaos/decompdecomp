@@ -194,4 +194,4 @@ def test_a_dead_webview2_process_is_logged_and_the_renderer_reloaded(native_modu
         native_module.process_failed(sender, SimpleNamespace(ProcessFailedKind="GpuProcessExited"))
     assert reloads == [1] and not exits and "OutOfMemory" in caplog.text and "GpuProcessExited" in caplog.text
     native_module.process_failed(sender, SimpleNamespace(ProcessFailedKind="BrowserProcessExited"))
-    assert exits == [1]
+    assert exits == [window.BROWSER_DIED] == [native_module.BROWSER_DIED]  # (the app opens the window again on it)

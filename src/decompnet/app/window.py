@@ -19,6 +19,7 @@ import shutil
 import subprocess
 import sys
 import threading
+import time
 from pathlib import Path
 from typing import Callable
 
@@ -31,6 +32,10 @@ WIN_WINDOW_PROGRAM = Path(__file__).with_name("winwindow.py")
 TOKEN_AGENT = "decompdecomp-window/"  # gtkwindow.py puts this, then the secret, in its user agent
 CHECK_SECONDS = 20
 CLOSE_SECONDS = 5  # a window told to close that's still there after this long is ended
+# winwindow.py's exit code when WebView2's browser process died under the window (out of memory while a Wii game
+# built, its exit code 0xE0000008): the window opens again rather than the app quitting with it, unless it keeps dying
+BROWSER_DIED = 75
+REOPENS, REOPEN_SECONDS = 3, 300  # reopened at most this often within this long
 IS_WINDOWS = sys.platform == "win32"
 IS_MACOS = sys.platform == "darwin"
 MAC_WINDOW_PROGRAM = Path(__file__).with_name("macwindow.py")
@@ -156,6 +161,7 @@ class Window:
         self.internal, self.url, self.secret, self.on_close = internal, url, secret, on_close
         self.proc: subprocess.Popen | None = None
         self._lock = threading.Lock()
+        self._reopened: list[float] = []  # when the window last opened again after its browser died
 
     def is_open(self) -> bool:
         return self.proc is not None and self.proc.poll() is None
@@ -229,7 +235,21 @@ class Window:
             log.warning("the window ended with exit code %s", proc.returncode)
         if proc is self.proc:
             self.proc = None
+            if proc.returncode == BROWSER_DIED and self._reopen():
+                return
             self.on_close()
+
+    def _reopen(self) -> bool:
+        """Open the window again after its browser died, unless it died REOPENS times within REOPEN_SECONDS already
+        (then it ends as a closed window does). The app quit with it before, and the game's build stopped halfway."""
+        now = time.monotonic()
+        self._reopened = [t for t in self._reopened if now - t < REOPEN_SECONDS]
+        if len(self._reopened) >= REOPENS:
+            log.warning("the window's browser keeps dying; not opening it again")
+            return False
+        self._reopened.append(now)
+        log.info("the window's browser died; opening the window again")
+        return self.open()
 
 
 def window_env(secret: str) -> dict[str, str]:

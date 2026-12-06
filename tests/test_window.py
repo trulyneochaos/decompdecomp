@@ -4,6 +4,7 @@ the GUI answers (only that window), and what a computer without the window's sys
 import functools
 import sys
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -198,3 +199,33 @@ def test_the_tray_borrows_the_systems_gtk_without_its_other_packages(monkeypatch
     for name in [m for m in sys.modules if m == "gi" or m.startswith("gi.")]:
         monkeypatch.delitem(sys.modules, name)
     assert tray._gi() is not None and system not in sys.path
+
+
+def _ended(code: int) -> SimpleNamespace:
+    """A window process that has ended with this exit code."""
+    return SimpleNamespace(returncode=code, wait=lambda: code, poll=lambda: code)
+
+
+def test_a_window_whose_browser_died_opens_again_instead_of_quitting_the_app(tmp_path, monkeypatch):
+    """A Wii game's build ran WebView2's browser out of memory and the app quit with the window, stopping the build
+    halfway: the window opens again now, up to REOPENS times within REOPEN_SECONDS, then ends as a closed one does.
+    A window that ends any other way still quits the app (on_close)."""
+    closed, opened = [], []
+    win = window.Window(tmp_path, "http://127.0.0.1:1/", "secret", on_close=lambda: closed.append(True))
+    monkeypatch.setattr(win, "open", lambda: opened.append(True) or True)
+    for _ in range(window.REOPENS):
+        win.proc = proc = _ended(window.BROWSER_DIED)
+        win._watch(proc)
+    assert len(opened) == window.REOPENS and not closed
+    win.proc = proc = _ended(window.BROWSER_DIED)
+    win._watch(proc)
+    assert len(opened) == window.REOPENS and closed == [True]
+    later = time.monotonic() + window.REOPEN_SECONDS + 1
+    monkeypatch.setattr(window.time, "monotonic", lambda: later)
+    win.proc = proc = _ended(window.BROWSER_DIED)
+    win._watch(proc)
+    assert len(opened) == window.REOPENS + 1  # long enough after: it opens again
+    for code in (0, 1):
+        win.proc = proc = _ended(code)
+        win._watch(proc)
+    assert closed == [True, True, True] and len(opened) == window.REOPENS + 1
