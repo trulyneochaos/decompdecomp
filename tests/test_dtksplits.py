@@ -332,7 +332,8 @@ def test_units_dtk_names_after_their_first_symbol_get_source_files_too(tmp_path)
         (tmp_path / "build" / gid / "obj" / f"{name}.o").write_bytes(_ppc_elf(".text", size))
     (tmp_path / "config" / gid / "symbols.txt").write_text(
         "fn_80100020 = .text:0x80100020; // type:function size:0x10\n"
-        "OSInit = .text:0x80100030; // type:function size:0x8\n", encoding="utf-8")
+        "OSInit = .text:0x80100030; // type:function size:0x8\n"
+        "__pformatter = .text:0x80300000; // type:function size:0x8\n", encoding="utf-8")
     (tmp_path / "config" / gid / "rels" / "mod" / "symbols.txt").write_text(
         "fn_1_40 = .text:0x00000040; // type:function size:0x30\n", encoding="utf-8")
     obj = f"build/{gid}/obj"
@@ -341,12 +342,14 @@ def test_units_dtk_names_after_their_first_symbol_get_source_files_too(tmp_path)
                   {"name": "auto_fn_80100020_text", "object": f"{obj}/b.o"},
                   {"name": "auto_OSInit_text", "object": f"{obj}/c.o"},
                   {"name": "auto_fn_80200000_text", "object": f"{obj}/c.o"},  # renamed since: its name says
+                  {"name": "auto_pformatter_text", "object": f"{obj}/c.o"},  # (dtk drops __)
                   {"name": "auto_mystery_text", "object": f"{obj}/c.o"}],  # (nothing says where it is)
         "modules": [{"name": "mod", "units": [{"name": "auto_fn_1_40_text", "object": f"{obj}/m.o"}]}],
     }), encoding="utf-8")
     assert _code_units(tmp_path, gid) == [
         (None, 0x80100000, 0x80100020, ".text"), (None, 0x80100020, 0x80100030, ".text"),
-        (None, 0x80100030, 0x80100038, ".text"), (None, 0x80200000, 0x80200008, ".text"), ("mod", 0x40, 0x70, ".text")]
+        (None, 0x80100030, 0x80100038, ".text"), (None, 0x80200000, 0x80200008, ".text"),
+        (None, 0x80300000, 0x80300008, ".text"), ("mod", 0x40, 0x70, ".text")]
 
 
 def test_code_units_and_file_ranges_include_renamed_text_sections(tmp_path):
