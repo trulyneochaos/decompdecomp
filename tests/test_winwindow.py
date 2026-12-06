@@ -195,3 +195,34 @@ def test_a_dead_webview2_process_is_logged_and_the_renderer_reloaded(native_modu
     assert reloads == [1] and not exits and "OutOfMemory" in caplog.text and "GpuProcessExited" in caplog.text
     native_module.process_failed(sender, SimpleNamespace(ProcessFailedKind="BrowserProcessExited"))
     assert exits == [window.BROWSER_DIED] == [native_module.BROWSER_DIED]  # (the app opens the window again on it)
+
+
+def test_the_window_stops_webview2_reading_every_request_into_memory(native_module, monkeypatch):
+    """pywebview's filter for every request made WebView2 read an upload's whole body into memory: a Wii disc's
+    import killed the browser. Once WebView2 is ready (after pywebview's handler added the filter), it goes, and
+    the dead-process watch is attached; a WebView2 that didn't start is left alone."""
+    context = SimpleNamespace(All="All")
+    monkeypatch.setitem(sys.modules, "Microsoft", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "Microsoft.Web", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "Microsoft.Web.WebView2", SimpleNamespace())
+    monkeypatch.setitem(sys.modules, "Microsoft.Web.WebView2.Core",
+                        SimpleNamespace(CoreWebView2WebResourceContext=context))
+
+    class Event:
+        def __init__(self):
+            self.callbacks = []
+
+        def __iadd__(self, callback):
+            self.callbacks.append(callback)
+            return self
+
+    removed = []
+    core = SimpleNamespace(ProcessFailed=Event(),
+                           RemoveWebResourceRequestedFilter=lambda uri, kind: removed.append((uri, kind)))
+    webview = SimpleNamespace(CoreWebView2InitializationCompleted=Event())
+    native_module.watch_webview(webview)
+    (ready,) = webview.CoreWebView2InitializationCompleted.callbacks
+    ready(SimpleNamespace(CoreWebView2=core), None)
+    assert removed == [("*", "All")] and core.ProcessFailed.callbacks == [native_module.process_failed]
+    ready(SimpleNamespace(CoreWebView2=None), None)
+    assert removed == [("*", "All")]

@@ -69,6 +69,16 @@ def check():
         assert view.evaluate_js('document.documentElement.classList.contains("windows-window")')
         assert not view.native.Visible, "a test window became visible"
         assert state['api']._chrome is not None, "the native frame didn't attach"
+        # WebView2 no longer hands requests to Python (it read an upload's whole body into memory to do so: a Wii
+        # disc's import killed the browser), and the page's requests still work.
+        sent = []
+        view.events.request_sent += lambda request: sent.append(request.url)
+        view.evaluate_js('fetch("/api/state").then((r) => { window.fetched = r.status; })')
+        deadline = time.monotonic() + 15
+        while not view.evaluate_js('Boolean(window.fetched)'):
+            assert time.monotonic() < deadline, "the page's request didn't finish"
+            time.sleep(0.05)
+        assert not sent, f"WebView2 still hands every request to Python: {sent}"
         # Exercise the caption protocol without quitting the test server through the real page's /api/close.
         view.evaluate_js('window.answer="wait"; window.decompClose=()=>window.answer')
         view.destroy()

@@ -54,10 +54,26 @@ def process_failed(sender, event) -> None:
 
 
 def watch_webview(webview) -> None:
-    """Attach process_failed once WebView2 exists (it starts after the window shows)."""
+    """Attach process_failed once WebView2 exists (it starts after the window shows), and stop pywebview's
+    interception of every request (stop_intercepting)."""
     def ready(sender, _event):
-        sender.CoreWebView2.ProcessFailed += process_failed
+        core = sender.CoreWebView2
+        if core is None:  # (WebView2 didn't start: pywebview says why)
+            return
+        core.ProcessFailed += process_failed
+        stop_intercepting(core)
     webview.CoreWebView2InitializationCompleted += ready
+
+
+def stop_intercepting(core) -> None:
+    """pywebview asks WebView2 for every request (AddWebResourceRequestedFilter("*", All)) to report it to Python,
+    and for that WebView2 reads a request's whole body into memory first: importing a Wii disc (3 to 4 GB, uploaded
+    by the page) killed its browser process (out of memory, 0xE0000008, with 30 GB free) before a byte reached the
+    app. Nothing here uses those reports (the window's secret is in its user agent), so the filter goes. pywebview
+    adds it in its own handler of the same event, which it attached first, so it runs before this one."""
+    from Microsoft.Web.WebView2.Core import CoreWebView2WebResourceContext
+
+    core.RemoveWebResourceRequestedFilter("*", CoreWebView2WebResourceContext.All)
 
 
 def app_id(window_class: str) -> None:
