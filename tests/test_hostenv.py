@@ -34,3 +34,20 @@ def test_the_native_windows_version_reads_wsl_and_git_bash_paths_as_windows_ones
     assert hostenv.windows_path("/home/sam/games") is None and hostenv.windows_path(r"C:\Games") is None
     monkeypatch.setattr(hostenv.sys, "platform", "win32")
     assert str(hostenv.local_path('"/mnt/e/Games"')) == r"E:\Games"
+
+
+def test_a_folder_with_read_only_files_is_deleted_whole(tmp_path):
+    """git keeps its objects read-only, and Windows won't delete a read-only file: deleting a project with its files
+    left its folder behind, with no word."""
+    import os
+    import stat
+
+    project = tmp_path / "game"
+    objects = project / ".git" / "objects" / "00"
+    objects.mkdir(parents=True)
+    (objects / "11ca52957c9a").write_bytes(b"x")
+    os.chmod(objects / "11ca52957c9a", stat.S_IREAD)
+    (project / "src.c").write_text("int x;\n")
+    hostenv.remove_tree(project)
+    assert not project.exists()
+    hostenv.remove_tree(project)  # (one that's gone already: nothing to do, no error)

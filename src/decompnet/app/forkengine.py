@@ -43,7 +43,7 @@ from ..forks import (
 )
 from ..forks.objdiff import MappingConflict, ObjdiffError
 from ..forks.project import EDITABLE, GAME, PROGRAM, SCOPES, STATE, ForkError, ForkProject, project_macro
-from ..hostenv import NO_WINDOW
+from ..hostenv import NO_WINDOW, remove_tree
 from ..network import (
     GAME_CODE,
     IN_BUILD,
@@ -799,7 +799,7 @@ class ForkEngine:
                              creationflags=NO_WINDOW)
         if res.returncode != 0:
             from ..forks import policy
-            shutil.rmtree(dest, ignore_errors=True)
+            remove_tree(dest)
             raise NetworkError(policy.git_trouble(res.stderr))
         fp = ForkProject(dest)
         fp.git("checkout", "-q", "-b", "decomp-wtf")
@@ -850,7 +850,7 @@ class ForkEngine:
             if scoped:  # (before the first measuring, which reads it)
                 ForkProject(dest).update_manifest(**scoped)
         except BaseException:
-            shutil.rmtree(dest, ignore_errors=True)
+            remove_tree(dest)
             raise
         cfg = {"kind": "fork", "origin": "scratch", "repo_url": None, "platform": facts["platform"],
                "version": facts["id"], "fork_kind": "manifest", "ready": False, "compiler": facts["compiler"],
