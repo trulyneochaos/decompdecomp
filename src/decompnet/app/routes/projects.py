@@ -6,7 +6,6 @@ Each is fn(slug, request, data) wrapped by with_project, which checks the reques
 from __future__ import annotations
 
 import json
-import shutil
 from pathlib import Path
 
 from starlette.requests import Request
@@ -14,6 +13,7 @@ from starlette.responses import JSONResponse, Response
 
 from ... import consoles, hostenv, toolchains
 from ...forks.project import SCOPES
+from ...hostenv import remove_tree
 from ...network import NetworkError
 from .. import deep_permuter, saves
 from ..engine import parse_ranges
@@ -202,7 +202,7 @@ def register(app: App) -> None:
         if app.invalidate_map:
             app.invalidate_map(slug)
         if data.get("files"):
-            shutil.rmtree(proj["root"], ignore_errors=True)
+            remove_tree(proj["root"])
         if settings.data.get("last_project") == slug:
             settings.data["last_project"] = None
             settings.save()

@@ -13,6 +13,7 @@ import time
 from pathlib import Path
 
 from ... import consoles, scoring, seeds, toolchains
+from ...hostenv import remove_tree
 from ...network import NetworkError
 from ...project import compiler_for
 from ...rom import Picked, RomError, split
@@ -339,7 +340,7 @@ class ImportMixin:
                 failed_root = root.with_name(f".{root.name}-reimport-failed-{time.time_ns()}")
                 root.replace(failed_root)
                 backup.replace(root)
-                shutil.rmtree(failed_root, ignore_errors=True)
+                remove_tree(failed_root)
             raise
         if reimport is not None:
             for cache in (self._roms, self._syms, self._sym_override, self._xrefs, self._asm_names,

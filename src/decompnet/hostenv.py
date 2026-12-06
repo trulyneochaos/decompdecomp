@@ -95,6 +95,23 @@ def shown_path(path: Path | str) -> str:
     return "~" + shown[len(home):] if shown == home or shown.startswith((home + "/", home + "\\")) else shown
 
 
+def remove_tree(path: Path | str) -> None:
+    """Delete a folder and everything in it, as far as it can be. git keeps its objects read-only, and on Windows a
+    read-only file can't be deleted: deleting a project with its files left its .git folder (and so the project's
+    folder) behind, with no word. Those files are made writable and deleted; what still can't be (a file another
+    program holds open) stays, as before."""
+    import stat
+
+    def writable(func, p, _error):
+        try:
+            os.chmod(p, stat.S_IWRITE)
+            func(p)
+        except OSError:
+            pass
+
+    shutil.rmtree(path, onexc=writable)
+
+
 def stop_process_tree(proc: subprocess.Popen) -> None:
     """Stop a cancelled tool and its children, which can otherwise keep the user's input file open on Windows."""
     if proc.poll() is not None:

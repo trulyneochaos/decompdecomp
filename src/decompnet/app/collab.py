@@ -32,7 +32,7 @@ from starlette.requests import Request
 from starlette.responses import HTMLResponse, JSONResponse, Response
 from starlette.routing import Route
 
-from decompnet.hostenv import NO_WINDOW
+from decompnet.hostenv import NO_WINDOW, remove_tree
 
 from .. import toolchains
 from ..network import Agent, NetworkError, hash_token
@@ -1139,7 +1139,7 @@ def join_room(net, link: str, name: str, rom: bytes | Path, log=print, client: h
         if slug not in before:  # the project was imported for this join and won't be linked now
             root = net.project_row(slug)["root"]
             net.remove_project(slug)
-            shutil.rmtree(root, ignore_errors=True)
+            remove_tree(root)
         raise
     if joined["name"].lower() != name.lower():
         log(f"the name {name} was taken in this room: you're {joined['name']}")
@@ -1223,7 +1223,7 @@ def _join_fork(net, http: httpx.Client, url: str, code: str, hello: dict, name: 
             forkroom.clone(dest, hello, get_bundle, log=log)
             forkroom.register_member(net, slug, dest, hello, hello["title"])
         except BaseException:
-            shutil.rmtree(dest, ignore_errors=True)
+            remove_tree(dest)
             raise
         info = {"url": url, "room": hello["room"], "token": joined["token"], "member": joined["name"],
                 "host_title": hello["title"], "head": forkroom.head(dest)}
