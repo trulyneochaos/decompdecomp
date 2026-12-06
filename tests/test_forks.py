@@ -1656,3 +1656,25 @@ def test_a_fork_rejection_says_where_it_stands_against_the_move_on_number(fork, 
     assert res["score"] is None
     assert "no longer builds byte for byte" in res["text"] and "Move-on count: no better in 1/" in res["text"]
     net.release(agent, name, "test only", slug)
+
+
+def test_build_ninja_is_read_once_for_each_version_of_it(tmp_path, monkeypatch):
+    """The project page asks for the checksum target every time it refreshes, and a Wii game with 11,240 source files
+    has an 11 MB build.ninja: parsing it each time kept every page waiting. It's read again only when it changes."""
+    from decompnet.forks import project as project_module
+    from decompnet.forks.project import ForkProject
+
+    ninja = tmp_path / "build.ninja"
+    ninja.write_text("rule check\n  command = dtk shasum -c $in\nbuild build/GZ2E01/ok: check config/GZ2E01/build.sha1\n",
+                     encoding="utf-8")
+    parsed = []
+    real = project_module._ninja_lines
+    monkeypatch.setattr(project_module, "_ninja_lines", lambda text: parsed.append(1) or real(text))
+    fp = ForkProject(tmp_path)
+    for _ in range(50):
+        assert fp.check_target() == "build/GZ2E01/ok"
+    assert len(parsed) == 1
+    ninja.write_text("build build/RZ2E01/ok: check config/RZ2E01/build.sha1\n", encoding="utf-8")  # (another size)
+    assert ForkProject(tmp_path).check_target() == "build/RZ2E01/ok" and len(parsed) == 2
+    ninja.unlink()
+    assert fp.check_target() is None
