@@ -143,7 +143,9 @@ class Core(Network):
         before (Console.on_start: a DS project's functions found and its pieces of functions merged), the compiler
         range checks to weigh again, and code no compiler makes set aside (by its shape, or as agents' notes agree no C
         makes it). The "Check again" button; and before helpers start, once after each update (only_if_updated), so
-        what a new version finds reaches every project that gets work, not every project at once. Returns what changed, as a sentence; None when nothing was done
+        what a new version finds reaches every project that gets work, not every project at once. The button also links a
+        project's finished files into the game (only the button: linking rebuilds the whole game with the project
+        locked, so helpers' compiles wait). Returns what changed, as a sentence; None when nothing was done
         (checked by this version already, or a room member's copy: its host checks)."""
         from ... import __version__
 
@@ -161,6 +163,8 @@ class Core(Network):
         self._update_cfg(slug, lambda cfg: cfg.update(checked=__version__))
         if n:
             done.append(f"{n} more function{'' if n == 1 else 's'} set aside, as no C makes them")
+        if not only_if_updated and not self.is_rom(row):  # the button: finished files linked into the game (forks.link)
+            done += self.forks.link_said(slug, log=log)
         said = "; ".join(done) or "nothing new"
         with self.store.tx() as db:
             self._event(db, row["id"], None, "analysis", f"decompdecomp {__version__}: {said}")

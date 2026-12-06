@@ -13,7 +13,6 @@ import shlex
 import shutil
 import subprocess
 import sys
-import time
 from pathlib import Path
 
 import pytest
@@ -138,22 +137,17 @@ def fork(tmp_path):
     return net, slug, agent, fp
 
 
-def _wait_linking(net, slug, seconds=60):
-    end = time.time() + seconds
-    while time.time() < end:
-        state = net.forks._linking.get(slug)
-        if state and not state["running"]:
-            return
-        time.sleep(0.1)
-    raise AssertionError("linking didn't finish")
-
+def _check_again(net, slug):
+    """The Check again button: the only time finished files are linked."""
+    return net.recheck(slug, log=lambda *_: None)
 
 def test_the_last_match_of_a_file_links_it_into_the_game(fork):
     net, slug, agent, fp = fork
     assert fp.link_states()["src/math.c"][0] == "NonMatching"
     out = net.compile_and_diff(agent, "sub", SUB, slug)
-    assert out.startswith("✅ MATCH") and "linking the file" in out, out
-    _wait_linking(net, slug)
+    assert out.startswith("✅ MATCH") and "next Check again" in out, out
+    assert fp.link_states()["src/math.c"][0] == "NonMatching"  # (not while agents work: it locks the project)
+    assert "1 finished file linked into the game" in _check_again(net, slug)
     assert fp.link_states()["src/math.c"][0] == "Matching"
     assert fp.unit("math").complete and fp.verify()[0]
     log = fp.git("log", "--format=%s", "-3")[1]
@@ -166,7 +160,7 @@ def test_the_last_match_of_a_file_links_it_into_the_game(fork):
 def test_a_linked_file_must_keep_building_the_same_game(fork):
     net, slug, agent, fp = fork
     net.compile_and_diff(agent, "sub", SUB, slug)
-    _wait_linking(net, slug)
+    _check_again(net, slug)
     path = fp.root / "src" / "math.c"
     before = path.read_text()
     # every function still matches, but the game built from the file would have one more function in it

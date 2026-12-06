@@ -590,7 +590,6 @@ class ForkEngine:
         self._indexing: set[int] = set()
         self._index_dirty: set[int] = set()  # projects whose index has entries index.json doesn't have yet
         self._ilock = threading.Lock()
-        self._linking: dict[str, dict] = {}  # slug -> background link run
         self._preflight_locks: dict[int, threading.Lock] = defaultdict(threading.Lock)
         self._preflighted: set[int] = set()  # projects checked since the app started (overview's check)
         self._parts: dict[Path, tuple] = {}  # project root -> (its config files' stat, _file_parts' answer)
@@ -1146,9 +1145,7 @@ class ForkEngine:
             measures = self.sync(slug, log=log, rep=rep, broken=fp.failed_units(failed))
         else:
             measures = self.sync(slug, log=log)
-        if fp.linkable():
-            self.link_soon(slug)  # files that are finished but not linked yet (in the project as it came, too)
-        return measures
+        return measures  # (finished files are linked on Check again: link)
 
     def sync(self, slug: str, log=print, rep: dict | None = None, broken: set[str] = frozenset(),
              agent: Agent | None = None) -> dict:
@@ -1385,15 +1382,17 @@ class ForkEngine:
             return fp.verify()
 
     def _file_done(self, slug: str, proj, fp: ForkProject, unit, scores: dict, agent: Agent | None) -> str:
-        """When every function of a file matches: link it (in the background), or say what its data still needs."""
+        """When every function of a file matches: say it's linked on the next Check again, or what its data still
+        needs. Linking rebuilds the whole game with the project locked, so it waits for Check again (link): after each
+        match it held up every agent's compile, past their time limit while a Wii game's files that didn't link were
+        tried one by one."""
         if (unit.complete or not unit.source or not fp.linkable() or not scores
                 or any(v is None or v < 100 for v in scores.values())):
             return ""
         data = self._data_status(unit)
-        self.link_soon(slug, agent)  # the checksum decides; the comparison below is what to fix if it fails
         if not data:
-            return (f"\n🔗 Every function and all data in {unit.source} match: decompdecomp is linking the file into the "
-                    "game now (it stays linked if the game still builds byte for byte).")
+            return (f"\n🔗 Every function and all data in {unit.source} match: the file is linked into the game at the "
+                    "next Check again (it stays linked if the game still builds byte for byte).")
         return (f"\n🔗 Every function in {unit.source} matches. To link the file into the game (the goal: the game "
                 f"built from this C), its data must match too. Fix it with edit_file, then file_status to check:\n{data}")
 
@@ -1450,6 +1449,24 @@ class ForkEngine:
             lines += ["", "The last try to link it failed (the game didn't build identically):", why]
         return "\n".join(lines)
 
+    def link_said(self, slug: str, log=print) -> list[str]:
+        """Check again's linking (link), said as sentences for its answer; nothing for a project with no link step."""
+        _, fp, _ = self.get(slug)
+        if not fp.linkable():
+            return []
+        log("linking the files whose code and data all match (the game is rebuilt to check each)")
+        res = self.link(slug, log=log)
+        said = []
+        if res.get("linked"):
+            n = len(res["linked"])
+            said.append(f"{n} finished file{'' if n == 1 else 's'} linked into the game")
+        if res.get("failed"):
+            n = len(res["failed"])
+            said.append(f"{n} finished file{'' if n == 1 else 's'} didn't link (file_status says why)")
+        if res.get("error"):
+            said.append(res["error"].splitlines()[0])
+        return said
+
     def _remember_link_failures(self, proj, linked: list[str], failed: dict[str, str]) -> None:
         """Why each file didn't link (link_failed, which file_status and the brief show), and the file as it was then
         (link_failed_at: its SHA-1), so link_candidates leaves it alone until it changes."""
@@ -1465,29 +1482,6 @@ class ForkEngine:
         cfg["link_failed"] = known
         cfg["link_failed_at"] = at
         self._save_cfg(proj, cfg)
-
-    def link_soon(self, slug: str, agent: Agent | None = None) -> None:
-        """Link in the background (one run per project at a time; another request while it runs runs it again)."""
-        with self._mlock:
-            state = self._linking.setdefault(slug, {"running": False, "again": False})
-            if state["running"]:
-                state["again"] = True
-                return
-            state["running"] = True
-
-        def run() -> None:
-            while True:
-                try:
-                    self.link(slug, log=lambda *_: None, agent=agent)
-                except Exception:  # a background tidy-up: the next match tries again
-                    pass
-                with self._mlock:
-                    if not state["again"]:
-                        state["running"] = False
-                        return
-                    state["again"] = False
-
-        threading.Thread(target=run, daemon=True, name=f"link-{slug}").start()
 
     # ------------------------------------------------------------------ source files for all the code
     # Code no source file covers (dtk's auto_..._text units) can't be decompiled: there's nowhere to write it. Real
@@ -4421,8 +4415,6 @@ class ForkEngine:
             with self.net.store.tx() as db:
                 self.net._event(db, proj["id"], agent.id, "context", f"{rel}: {message.strip()[:120]}")
             self.sync(slug, log=lambda *_: None, rep=rep, broken=broken_after, agent=agent)
-        if fp.linkable() and self.link_candidates(proj, fp, rep):
-            self.link_soon(slug, agent)
         return f"✅ {rel} updated; every matched function still matches."
 
     # ------------------------------------------------------------------ for the GUI

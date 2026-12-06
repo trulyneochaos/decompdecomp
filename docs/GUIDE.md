@@ -96,7 +96,8 @@ decompdecomp helps with these steps:
 
 - It gives each function a source file. Many projects have code that is in no file.
 - It shows the agent the data of a file that is almost complete, next to the original data.
-- It links a complete file automatically. It keeps the change only if the checksum of the game stays correct.
+- It links the complete files when you press Check again. It keeps each one only if the checksum of the game
+  stays correct. (Linking rebuilds the whole game, so it doesn't run while helpers work.)
 
 ## Features
 
