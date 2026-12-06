@@ -79,13 +79,28 @@ def _other_gc_wii_roots(net, own: Path) -> list[Path]:
     return roots
 
 
+def same_game(version: str, other: Path) -> bool:
+    """Whether another decomp is of the same game as `version` (a game ID: RO3EXJ), in any region or revision: one
+    of its config/ folders is a game ID with the same title code (RO3 in RO3EXJ and RO3P01). Its built objects are
+    then the whole game, not its libraries: a second import of a Wii game had 17,188 of the first's 18,229 functions
+    set aside as "the SDK's library code"."""
+    if len(version) != 6:
+        return False
+    try:
+        ids = [d.name for d in (other / "config").iterdir() if d.is_dir()]
+    except OSError:
+        return False
+    return any(len(i) == 6 and i.isalnum() and i[:3].upper() == version[:3].upper() for i in ids)
+
+
 def _set_aside_library_code(net, root: Path, version: str, dol: bytes | None, keep: set[str],
                             log=print) -> list[str]:
     """Set aside the library code of the other GameCube and Wii decomps on this computer: their built target objects
     where they have them (the exact SDK code, with their symbols.txt names), and their library sources compiled with
     this project's compilers where they don't (a public checkout's libs/ holds RVL_SDK, MSL and nw4r, and needs no
-    game of its own to be read), with every root they are compiled against. The functions `keep` (the project's C)
-    keep their names. Returns what was done, as sentences."""
+    game of its own to be read), with every root they are compiled against. Another decomp of the same game gives only
+    its library sources (same_game). The functions `keep` (the project's C) keep their names. Returns what was done,
+    as sentences."""
     from . import sdklib
 
     said = []
@@ -94,7 +109,7 @@ def _set_aside_library_code(net, root: Path, version: str, dol: bytes | None, ke
     for other in _other_gc_wii_roots(net, root):
         roots.append(other)
         try:
-            objs = sdklib.target_objects(other)
+            objs = [] if same_game(version, other) else sdklib.target_objects(other)  # (its library sources still count)
             if objs:
                 said.append(sdklib.set_aside_objects(root, version, dol, objs, owner=other.name, rename=True,
                                                      keep=keep, log=log))
