@@ -105,6 +105,9 @@ _NOISE = re.compile(r"^#{1,3}\s*(mwldeppc\.exe Linker Warning:|FORCEACTIVE symbo
                     r"Section '\.note\.split' is unknown)")
 
 
+_NINJA_FILES: dict[str, tuple[tuple[int, int], tuple[str, ...]]] = {}  # build.ninja -> (stamp, lines)
+
+
 def _ninja_lines(text: str) -> list[str]:
     """build.ninja's lines joined the way ninja reads them. ninja_syntax wraps a line past 78 columns at a space,
     even one inside a quoted path, with "$" at the end and the rest indented on the next line (#320): that line
@@ -1032,12 +1035,25 @@ class ForkProject:
         (the default build only compiles what the link needs, so objdiff would have nothing to measure them by)."""
         return any(line.startswith("build all_source:") for line in self._ninja_file_lines())
 
-    def _ninja_file_lines(self) -> list[str]:
-        """build.ninja's lines joined the way ninja reads them (_ninja_lines), none when it can't be read."""
+    def _ninja_file_lines(self) -> tuple[str, ...]:
+        """build.ninja's lines joined the way ninja reads them (_ninja_lines), none when it can't be read. Read once
+        for each version of the file: the project page asks (check_target, through linkable) every time it refreshes,
+        and a Wii game with 11,240 source files has an 11 MB build.ninja."""
+        path = self.root / "build.ninja"
         try:
-            return _ninja_lines((self.root / "build.ninja").read_text(errors="replace", encoding="utf-8"))
+            st = path.stat()
         except OSError:
-            return []
+            return ()
+        stamp = (st.st_mtime_ns, st.st_size)
+        known = _NINJA_FILES.get(str(path))
+        if known is not None and known[0] == stamp:
+            return known[1]
+        try:
+            lines = tuple(_ninja_lines(path.read_text(errors="replace", encoding="utf-8")))
+        except OSError:
+            return ()
+        _NINJA_FILES[str(path)] = (stamp, lines)
+        return lines
 
     def build_all(self, log=lambda *_: None, failed: list[str] | None = None) -> tuple[bool, str]:
         """Build every object, going on past sources that don't compile yet (work in progress); `failed`
