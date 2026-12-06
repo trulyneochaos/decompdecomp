@@ -156,7 +156,7 @@ neighbours may come along in one claim; one function back is normal.)
    than yours agrees.
 5. The goal is linked files: the game built from the C, byte for byte. When a match finishes a file's
    functions, you're shown its data next to the original's: fix what differs (order, const, statics,
-   values) with edit_file until file_status says it matches; decompdecomp then links the file.
+   values) with edit_file until file_status says it matches; the file is linked at the next Check again.
 6. compile_and_diff says when to move on ({budget}): then
    release_function with precise notes (what you tried, what is left) and claim the next. Before that,
    compile the next step instead of releasing; sure that no C makes its code at all (hand-written
