@@ -33,6 +33,7 @@ folder, `src/decompnet/consoles/<id>/`; a new console adds a column (CONTRIBUTIN
 | Permuter on near misses | ✓ | ✓ | ✓ | ✓ | — | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Hand-written assembly set aside | ✓ | ✓ | ✓ | ✓ (`sc` stubs) | — | ✓ | ✓ (`_call_via` helpers, `svc`/`swi` stubs) | ✓ | Visual C++'s exception-handling stubs (64-bit: the funclets its exception data names) | Visual C++'s exception-handling stubs | BIOS call stubs, pieces of functions | MIPS, PowerPC, ARM's BIOS stubs and pieces of functions |
 | Source splitting (`split_file`) | — | — | — | — | — | — | — | ✓ | ✓ | ✓ | ✓ | by project |
+| Source files named after the game's own (the file names its asserts print) | — | — | — | — | — | — | — | ✓ the main program's (REL modules: —) | — | — | — | the project's own |
 | Pieces of functions joined to their function | — | — | — | — | — | — | — | ✓ (`recover.merge_pieces`: `arch/ppc.py`'s piece rule; agents' joins; the main program's code read, a module's joined by agents) | ✓ (`scratch.merge_pieces`; 64-bit: .pdata's extents, none to join) | ✓ (`scratch.merge_pieces`) | ✓ (`recover.merge_pieces`) | — |
 | Agents' verdict "no C makes this" (3 agents of 2 models: set aside, red in the map) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ | ✓ |
 | Check again (and before helpers start, once after each update) | ✓ | ✓ | ✓ | ✓ | — | ✓ | ✓ | ✓ (pieces joined, the game's linker map read, SDK code set aside) | ✓ | ✓ | ✓ | ✓ |
@@ -664,6 +665,21 @@ Their projects (dtk-template, ds-decomp) take CodeWarrior by version from the co
 holds every build known, so no game has needed one of its own yet. When one does: the project's build gets a
 compilers folder of the user's beside the archive's (dtk-template's configure.py reads one), and the console lists
 its versions (`Console.kit_compilers`), as Windows PC does for Visual C++ through `--own`.
+
+### Source files named from the game's asserts, everywhere
+
+A GameCube or Wii import names the main program's source files after the game's own: CodeWarrior's `__FILE__` is a
+string in the program, and each function that asserts builds its address (`consoles/gc_wii/sourcenames.py`, with
+`arch/ppc_fields.built_addresses`). What's left:
+
+- **REL modules.** Their code is linked at offsets until the game loads them, so the address a function builds is a
+  relocation's, not a string's: read the module's relocations (dtk's `config.json` objects have them) for the string.
+- **Projects made before.** The names only apply at import, before any C exists; an existing project's stand-ins hold
+  agents' code and would have to be merged (each piece between `#pragma push` and `#pragma pop`, redeclarations
+  unified, the build checked file by file), as was done by hand for one Wii game.
+- **Other consoles.** GCC's and Visual C++'s `__FILE__` work the same way: MIPS (`arch/mips_fields.py` builds
+  addresses with `lui`/`addiu`) and x86 (an absolute address in the instruction) can find them, and ROM mode's splat
+  splits would take the names as PC's and DS's projects take their files'.
 
 ### GameCube, Wii and DS: the rest of the table (#232)
 

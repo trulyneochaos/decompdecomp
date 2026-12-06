@@ -10,7 +10,8 @@ The game's REL modules (code loaded at run time: Mario Party's boards and miniga
 with it, as the community's projects do: often most of a game's functions are in them.
 
 Each code region dtk finds gets a source file (src/auto/text_<address>.c; a module's in src/auto/<module>/) for
-agents to write into; decompdecomp's
+agents to write into, and the program's regions that the game's asserts name a file of are that file
+(src/game/<name>.c: sourcenames.py); decompdecomp's
 fork engine then works on it like on any community project. Tools are decompdecomp's pinned copies (dtk, binutils,
 CodeWarrior via wibo, objdiff, sjiswrap), so the build is offline and checksum-verified.
 
@@ -40,7 +41,7 @@ from ... import toolchains
 from ...forks import dtksplits
 from ...forks.project import ForkError, ForkProject
 from ...limits import capped
-from . import GAMECUBE, WII, debuginfo, sdklib
+from . import GAMECUBE, WII, debuginfo, program, sdklib, sourcenames
 
 GC_DEFAULT, WII_DEFAULT = GAMECUBE.usual, WII.usual
 REL_EMPTY = "REL/empty.c"
@@ -1051,6 +1052,49 @@ def _drop_module(root: Path, game_id: str, log_tail: str) -> list[str] | None:
     return names
 
 
+def _named_pieces(root: Path, game_id: str, units: list[tuple[str | None, int, int, str]],
+                  log) -> list[sourcenames.Piece]:
+    """The program's code units cut so the game's own source files, from the file names its asserts print
+    (sourcenames.py), are pieces of their own; [] when none are (a help: a program it can't read names none)."""
+    try:
+        prog = program.load(root, game_id)
+        files = sourcenames.named_files(prog) if prog else []
+    except (OSError, ValueError, struct.error) as e:
+        log(f"the game's asserts couldn't be read, so its source files keep decomp-toolkit's names: {e}")
+        return []
+    cut = sourcenames.pieces(units, files, [addr for addr, _, _ in prog.functions]) if files else []
+    named = sorted(name.rsplit("/", 1)[-1] for *_, name in cut if name)
+    if not named:
+        return []
+    log(f"{len(named)} source files are named after the game's own, as its asserts print them "
+        f"({', '.join(named[:5])}{', ...' if len(named) > 5 else ''})"
+        + (f"; {len(files) - len(named)} more names it prints don't have code of their own" if len(files) > len(named) else ""))
+    return cut
+
+
+def _write_sources(root: Path, game_id: str, cut: list[sourcenames.Piece], splits: dict[str | None, str]) -> list[str]:
+    """A source file for each piece of code (_named_pieces: a named file's, else a stand-in named by its start),
+    written into the splits.txt texts `splits` start from (the analysis's own, before any source file). Returns the
+    files."""
+    config = root / "config" / game_id
+    texts = dict(splits)
+    sources = []
+    for module, start, end, section, named in cut:
+        name = named or _source_name(module, section, start)
+        sources.append(name)
+        texts[module] += f"\n{name}:\n\t{section:<11} start:0x{start:08X} end:0x{end:08X}\n"
+        src = root / "src" / name
+        src.parent.mkdir(parents=True, exist_ok=True)
+        where = "" if module is None else f" of {module}"
+        what = f"the game's {Path(name).stem} source file, named by the asserts in its code" if named else \
+            "found by decomp-toolkit"
+        src.write_text(f'/* Functions from 0x{start:08X} to 0x{end:08X}{where}, {what}. */\n'
+                       f'#include "common.h"\n', encoding="utf-8")
+    for module, text in texts.items():
+        (config / "splits.txt" if module is None else config / "rels" / module / "splits.txt").write_text(text, encoding="utf-8")
+    return sources
+
+
 def create(root: Path, game: Path, *, compiler: str | None = None, log=print) -> dict:
     """Make the project in `root` (which must not exist yet) and build it once. Returns facts about the game."""
     info = game_info(game)
@@ -1175,25 +1219,21 @@ write_asm: true
         log(f"the game's linker map couldn't be read, so its names aren't used: {e}")
 
     units = _code_units(root, gid)
-    sources = []
-    splits: dict[str | None, str] = {}
-    for module, start, end, section in units:
-        path = config / "splits.txt" if module is None else config / "rels" / module / "splits.txt"
-        if module not in splits:
-            splits[module] = path.read_text(encoding="utf-8").rstrip("\n") + "\n"
-        name = _source_name(module, section, start)
-        sources.append(name)
-        splits[module] += f"\n{name}:\n\t{section:<11} start:0x{start:08X} end:0x{end:08X}\n"
-        src = root / "src" / name
-        src.parent.mkdir(parents=True, exist_ok=True)
-        where = "" if module is None else f" of {module}"
-        src.write_text(f'/* Functions from 0x{start:08X} to 0x{end:08X}{where}, found by decomp-toolkit. */\n'
-                       f'#include "common.h"\n', encoding="utf-8")
-    for module, text in splits.items():
-        (config / "splits.txt" if module is None else config / "rels" / module / "splits.txt").write_text(text, encoding="utf-8")
+    splits = {module: (config / "splits.txt" if module is None else config / "rels" / module / "splits.txt")
+              .read_text(encoding="utf-8").rstrip("\n") + "\n" for module in {u[0] for u in units}}
+    plain = [(*u, None) for u in units]
+    cut = _named_pieces(root, gid, units, log)
+    sources = _write_sources(root, gid, cut or plain, splits)
     _write_configure(root, gid, compiler, sources, rels=bool(modules))
     log(f"{len(sources)} source files for agents to write into")
     ok, tail = _build(fp, log)
+    if not ok and cut:  # one stand-in per stretch of code, as dtk found them, rebuilt the game before this
+        log("the files named after the game's asserts didn't rebuild it byte for byte: their code keeps stand-ins")
+        for name in set(sources):
+            (root / "src" / name).unlink(missing_ok=True)
+        sources = _write_sources(root, gid, plain, splits)
+        _write_configure(root, gid, compiler, sources, rels=bool(modules))
+        ok, tail = _build(fp, log)
     if not ok and (differing_files(root, gid, tail) is None or not diff):
         raise ForkError(f"the project didn't rebuild the game identically after adding source files:\n{tail[-1500:]}")
     rebuild = {"identical": True, "detail": "identical"} if ok else {
