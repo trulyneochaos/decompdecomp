@@ -818,9 +818,13 @@ def _symbol_addresses(root: Path, game_id: str, module: str | None) -> dict[str,
 
 def _unit_start(elf, symbol: str, section: str, addresses: dict[str, list[tuple[str, int]]]) -> int | None:
     """Where a unit dtk named after its first symbol (auto_fn_8004AF50_text) starts: that symbol's address, less its
-    offset in the unit's object. None when symbols.txt doesn't have it."""
+    offset in the unit's object. A name dtk made up says its address (fn_8004AF50; a module's fn_1_40 its offset):
+    the SDK's names replace some in symbols.txt before the units are read (pformatter, StringWrite). None when
+    neither says."""
     found = addresses.get(symbol) or []
     at = [a for s, a in found if s == section] or ([found[0][1]] if len(found) == 1 else [])
+    if not at and (made_up := re.fullmatch(r"(?:fn|lbl|func)_(?:\d+_)?([0-9A-Fa-f]+)", symbol)):
+        at = [int(made_up.group(1), 16)]
     if not at:
         return None
     offset = 0
