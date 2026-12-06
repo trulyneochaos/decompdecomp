@@ -10,6 +10,8 @@ a dtk-template project (decomp-toolkit splits the game) built with Metrowerks Co
   cut off joined back (on Check again, `ANALYSIS`), and a new analysis merged in (Reimport).
 - program.py: the C++ classes and struct layouts of the game's main program (arch/ppc_fields.py).
 - debuginfo.py: the game's own linker map, where its disc ships one: real names and each function's object file.
+- sourcenames.py: the game's own source file names, from the file names its asserts print: the import names the
+  program's source files after them.
 - guides/mwcc.md: what agents read about matching CodeWarrior's code.
 
 dtk projects someone published are forked like any public decomp: forks/ reads their layout (forks/dtksplits.py).

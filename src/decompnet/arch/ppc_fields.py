@@ -286,3 +286,33 @@ def sda_bases(code: bytes, vram: int) -> tuple[int, int]:
         elif nop == 14 and nd == d and na == d:
             found[d] = (hi + _signed(nxt & 0xFFFF)) & 0xFFFFFFFF
     return found.get(SDA, 0), found.get(SDA2, 0)
+
+
+def built_addresses(code: bytes, sda: tuple[int, int] = (0, 0)) -> set[int]:
+    """The addresses a function builds in a register: `lis` then `addi` or `ori` (a string's address passed to an
+    assert, consoles/gc_wii/sourcenames.py), and `addi` from r13 or r2, the small data bases `sda` (r13's, r2's; 0
+    where unknown). Branches aren't followed: a register's `lis` holds until something else writes it or a call
+    clobbers it."""
+    n = len(code) // 4
+    bases = {r: base for r, base in ((SDA, sda[0]), (SDA2, sda[1])) if base}
+    high: dict[int, int] = {}  # registers holding a lis: its value
+    out: set[int] = set()
+    for w in struct.unpack(f">{n}I", code[:n * 4]):
+        op, d, a = w >> 26, (w >> 21) & 31, (w >> 16) & 31
+        if op == 15 and a == 0:  # lis rD, hi
+            high[d] = (w & 0xFFFF) << 16
+            continue
+        if op == 14 and a in high:  # addi rD, rA, lo
+            out.add((high[a] + _signed(w & 0xFFFF)) & 0xFFFFFFFF)
+        elif op == 14 and a in bases and a not in high:  # addi rD, r13, lo
+            out.add((bases[a] + _signed(w & 0xFFFF)) & 0xFFFFFFFF)
+        elif op == 24 and d in high:  # ori rA, rS, lo (rS is the first register here)
+            out.add(high[d] | (w & 0xFFFF))
+        if op == 18 and w & 1:  # bl: the callee may change r0 and r3-r12
+            for r in CALLER_SAVED:
+                high.pop(r, None)
+            continue
+        written = _destination(w)
+        if written is not None:
+            high.pop(written, None)
+    return out
