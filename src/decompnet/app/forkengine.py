@@ -563,6 +563,14 @@ def _renamed_note(d) -> str:
             "game links by name: use the original's names (or rename the symbol everywhere) so the code links.")
 
 
+def _file_sha1(path: Path) -> str | None:
+    """A source file's SHA-1 (None when it can't be read): what tells link_candidates a file changed."""
+    try:
+        return hashlib.sha1(path.read_bytes()).hexdigest()
+    except OSError:
+        return None
+
+
 class ForkEngine:
     def __init__(self, net):
         self.net = net
@@ -1302,15 +1310,20 @@ class ForkEngine:
         return bool(tc or td) and int(m.get("matched_code") or 0) == tc and int(m.get("matched_data") or 0) == td
 
     def link_candidates(self, proj, fp: ForkProject, rep: dict) -> list[str]:
-        """Source files not linked yet whose every unit matches in code and data (and loads the original's constants)."""
+        """Source files not linked yet whose every unit matches in code and data (and loads the original's constants).
+        A file that didn't link is tried again only once it has changed (_remember_link_failures): each try rebuilds
+        the game with the project locked, and a Wii game's 13 files that didn't link were tried one at a time after
+        every match, about 95 seconds each, so every agent's compile waited past its time limit and none matched."""
         states = fp.link_states()
+        tried = (json.loads(proj["config"] or "{}") if proj["config"] else {}).get("link_failed_at") or {}
         units: dict[str, list[dict]] = defaultdict(list)
         for u in rep.get("units", []):
             src = (u.get("metadata") or {}).get("source_path")
             if src:
                 units[src].append(u)
         return sorted(src for src, us in units.items() if states.get(src, ("",))[0] == "NonMatching"
-                      and all(self._finished(u) and not self._held(proj, u["name"]) for u in us))
+                      and all(self._finished(u) and not self._held(proj, u["name"]) for u in us)
+                      and (src not in tried or tried[src] != _file_sha1(fp.root / src)))
 
     def link(self, slug: str, log=print, agent: Agent | None = None) -> dict:
         """Link every finished file into the game, keeping only what the project's checksum check accepts."""
@@ -1438,12 +1451,19 @@ class ForkEngine:
         return "\n".join(lines)
 
     def _remember_link_failures(self, proj, linked: list[str], failed: dict[str, str]) -> None:
+        """Why each file didn't link (link_failed, which file_status and the brief show), and the file as it was then
+        (link_failed_at: its SHA-1), so link_candidates leaves it alone until it changes."""
         cfg = json.loads(self.net.store.one("SELECT config FROM projects WHERE id=?", proj["id"])["config"])
         known = cfg.get("link_failed") or {}
+        at = cfg.get("link_failed_at") or {}
         for src in linked:
             known.pop(src, None)
+            at.pop(src, None)
         known.update(failed)
+        for src in failed:
+            at[src] = _file_sha1(Path(proj["root"]) / src)
         cfg["link_failed"] = known
+        cfg["link_failed_at"] = at
         self._save_cfg(proj, cfg)
 
     def link_soon(self, slug: str, agent: Agent | None = None) -> None:
