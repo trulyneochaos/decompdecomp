@@ -276,3 +276,22 @@ def test_the_settings_compiler_panel_gets_a_scratch_projects_files(tmp_path):
         "name": "CodeWarrior GC/1.2.5", "flags": []}]
     (tmp_path / ".decomp.wtf.json").unlink()  # a public decomp: its own build sets its compilers
     assert eng._compiler_facts(fp, {"platform": "gc"}) == {}
+
+
+def test_each_files_compiler_is_read_once_for_each_version_of_configure_py(tmp_path, monkeypatch):
+    """The project page asks each source file's compiler in turn: it read configure.py three times a file, and a Wii
+    game's 11,240 files made its page take minutes (the app looked frozen). It's read once now, and again when
+    configure.py or the manifest changes, or when the console switches a file (a version of the same length keeps
+    configure.py's size)."""
+    fp = _project(tmp_path)
+    reads = []
+    real = scratch._read
+    monkeypatch.setattr(scratch, "_read", lambda path: reads.append(path.name) or real(path))
+    for _ in range(200):
+        assert GAMECUBE.file_compiler(fp, "src/auto/text_80004000.c") == "GC/1.3.2"
+    assert reads.count("configure.py") <= 1
+    GAMECUBE.set_file_compiler(fp, "src/auto/text_80004000.c", "GC/1.2.5")
+    assert GAMECUBE.file_compiler(fp, "src/auto/text_80004000.c") == "GC/1.2.5"
+    GAMECUBE.set_file_compiler(fp, "src/auto/text_80004000.c", "GC/1.3.0")  # (the same length)
+    assert GAMECUBE.file_compiler(fp, "src/auto/text_80004000.c") == "GC/1.3.0"
+    assert GAMECUBE.file_compiler(fp, "src/auto/text_80005000.c") == "GC/1.3.2"

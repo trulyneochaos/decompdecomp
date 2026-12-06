@@ -154,6 +154,43 @@ def same_game(version: str, other: Path) -> bool:
     return any(len(i) == 6 and i.isalnum() and i[:3].upper() == version[:3].upper() for i in ids)
 
 
+_COMPILER_TABLES: dict[str, tuple[tuple, tuple | None]] = {}  # a project's root -> (its files' stamps, the table)
+
+
+def _stamp(path: Path) -> tuple[int, int] | None:
+    try:
+        st = path.stat()
+    except OSError:
+        return None
+    return st.st_mtime_ns, st.st_size
+
+
+def _compiler_table(fp, usual: str) -> tuple[str, dict[str, str], str] | None:
+    """(the project's CodeWarrior version, {configure.py's Object path: the version it names, "" for none}, where its
+    paths start), read once for each version of configure.py and the manifest; None for a project decompdecomp didn't
+    make. file_compiler is asked for each source file in turn: it read configure.py three times a file, and a Wii game
+    with 11,240 source files has a 2 MB configure.py, so its project page took minutes to answer and the app looked
+    frozen."""
+    from . import scratch
+
+    stamp = (_stamp(fp.root / ".decomp.wtf.json"), _stamp(fp.root / "configure.py"))
+    known = _COMPILER_TABLES.get(str(fp.root))
+    if known is not None and known[0] == stamp:
+        return known[1]
+    manifest = fp.manifest or {}
+    table = None
+    if _from_scratch(manifest):
+        try:
+            text = scratch._read(fp.root / "configure.py")
+        except OSError:
+            text = ""
+        found = scratch._LINKER_VERSION.search(text)
+        own = (found.group(1) if found else None) or manifest.get("compiler") or usual
+        table = (own, scratch._versions(text) if text else {}, fp.src_dir())
+    _COMPILER_TABLES[str(fp.root)] = (stamp, table)
+    return table
+
+
 def _set_aside_library_code(net, root: Path, version: str, dol: bytes | None, keep: set[str],
                             log=print) -> list[str]:
     """Set aside the library code of the other GameCube and Wii decomps on this computer: their built target objects
@@ -461,11 +498,11 @@ class GameCube(Console):
         compilers" question. None: not a project decompdecomp made from scratch, whose build decides alone."""
         from . import scratch
 
-        manifest = fp.manifest or {}
-        if not _from_scratch(manifest):
+        table = _compiler_table(fp, self.usual)
+        if table is None:
             return None
-        own = scratch.configured_compiler(fp.root) or manifest.get("compiler") or self.usual
-        return own if not source else scratch.object_compiler(fp.root, fp.src_dir(), source) or own
+        own, versions, source_dir = table
+        return own if not source else versions.get(scratch.object_name(source_dir, source)) or own
 
     def set_file_compiler(self, fp, source: str, compiler: str) -> str:
         """Write a source file's CodeWarrior version into configure.py's Object(...) for it: try_compiler switches the
@@ -478,6 +515,7 @@ class GameCube(Console):
             raise ForkError("this project's own build sets its compilers")
         own = scratch.configured_compiler(fp.root) or manifest.get("compiler") or self.usual
         scratch.set_file_compiler(fp.root, fp.src_dir(), source, compiler, own)
+        _COMPILER_TABLES.pop(str(fp.root), None)  # (a version of the same length can keep the file's size)
         return "configure.py"
 
     def file_ranges(self, fp) -> dict[str, list[tuple[int, int]]]:
@@ -547,6 +585,7 @@ class GameCube(Console):
         own = scratch.configured_compiler(fp.root) or manifest.get("compiler") or self.usual
         scratch.set_own_compiler(fp.root, fp.src_dir(), compiler, own, sources)
         fp.update_manifest(compiler=compiler)
+        _COMPILER_TABLES.pop(str(fp.root), None)
         return ["configure.py", ".decomp.wtf.json"]
 
 
