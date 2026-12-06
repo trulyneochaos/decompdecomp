@@ -319,7 +319,8 @@ def test_declare_function_uses_renamed_section_from_splits(tmp_path, monkeypatch
 def test_units_dtk_names_after_their_first_symbol_get_source_files_too(tmp_path):
     """dtk names a unit after its first symbol when it starts at one (auto_fn_8004AF50_text): a Wii game had 9,811 of
     them to 2,177 named by address, and only those got source files, so most of its functions had none. Its address
-    is the symbol's, from symbols.txt (a module's its own); a unit whose symbol isn't there is left as it was."""
+    is the symbol's, from symbols.txt (a module's its own), or the one its made-up name says (fn_80200000) when
+    the SDK's names have replaced it there."""
     import json
 
     from decompnet.consoles.gc_wii.scratch import _code_units
@@ -339,12 +340,13 @@ def test_units_dtk_names_after_their_first_symbol_get_source_files_too(tmp_path)
         "units": [{"name": "auto_05_80100000_text", "object": f"{obj}/a.o"},
                   {"name": "auto_fn_80100020_text", "object": f"{obj}/b.o"},
                   {"name": "auto_OSInit_text", "object": f"{obj}/c.o"},
-                  {"name": "auto_fn_80200000_text", "object": f"{obj}/c.o"}],  # (not in symbols.txt)
+                  {"name": "auto_fn_80200000_text", "object": f"{obj}/c.o"},  # renamed since: its name says
+                  {"name": "auto_mystery_text", "object": f"{obj}/c.o"}],  # (nothing says where it is)
         "modules": [{"name": "mod", "units": [{"name": "auto_fn_1_40_text", "object": f"{obj}/m.o"}]}],
     }), encoding="utf-8")
     assert _code_units(tmp_path, gid) == [
         (None, 0x80100000, 0x80100020, ".text"), (None, 0x80100020, 0x80100030, ".text"),
-        (None, 0x80100030, 0x80100038, ".text"), ("mod", 0x40, 0x70, ".text")]
+        (None, 0x80100030, 0x80100038, ".text"), (None, 0x80200000, 0x80200008, ".text"), ("mod", 0x40, 0x70, ".text")]
 
 
 def test_code_units_and_file_ranges_include_renamed_text_sections(tmp_path):
