@@ -316,6 +316,37 @@ def test_declare_function_uses_renamed_section_from_splits(tmp_path, monkeypatch
         "fn_8004C13C = .text3:0x8004C13C; // type:function size:0x128\n"
 
 
+def test_units_dtk_names_after_their_first_symbol_get_source_files_too(tmp_path):
+    """dtk names a unit after its first symbol when it starts at one (auto_fn_8004AF50_text): a Wii game had 9,811 of
+    them to 2,177 named by address, and only those got source files, so most of its functions had none. Its address
+    is the symbol's, from symbols.txt (a module's its own); a unit whose symbol isn't there is left as it was."""
+    import json
+
+    from decompnet.consoles.gc_wii.scratch import _code_units
+
+    gid = "RABC01"
+    (tmp_path / "build" / gid / "obj").mkdir(parents=True)
+    (tmp_path / "config" / gid / "rels" / "mod").mkdir(parents=True)
+    for name, size in (("a", 0x20), ("b", 0x10), ("c", 0x8), ("m", 0x30)):
+        (tmp_path / "build" / gid / "obj" / f"{name}.o").write_bytes(_ppc_elf(".text", size))
+    (tmp_path / "config" / gid / "symbols.txt").write_text(
+        "fn_80100020 = .text:0x80100020; // type:function size:0x10\n"
+        "OSInit = .text:0x80100030; // type:function size:0x8\n", encoding="utf-8")
+    (tmp_path / "config" / gid / "rels" / "mod" / "symbols.txt").write_text(
+        "fn_1_40 = .text:0x00000040; // type:function size:0x30\n", encoding="utf-8")
+    obj = f"build/{gid}/obj"
+    (tmp_path / "build" / gid / "config.json").write_text(json.dumps({
+        "units": [{"name": "auto_05_80100000_text", "object": f"{obj}/a.o"},
+                  {"name": "auto_fn_80100020_text", "object": f"{obj}/b.o"},
+                  {"name": "auto_OSInit_text", "object": f"{obj}/c.o"},
+                  {"name": "auto_fn_80200000_text", "object": f"{obj}/c.o"}],  # (not in symbols.txt)
+        "modules": [{"name": "mod", "units": [{"name": "auto_fn_1_40_text", "object": f"{obj}/m.o"}]}],
+    }), encoding="utf-8")
+    assert _code_units(tmp_path, gid) == [
+        (None, 0x80100000, 0x80100020, ".text"), (None, 0x80100020, 0x80100030, ".text"),
+        (None, 0x80100030, 0x80100038, ".text"), ("mod", 0x40, 0x70, ".text")]
+
+
 def test_code_units_and_file_ranges_include_renamed_text_sections(tmp_path):
     """#316: a GameCube program with multiple .text sections produces auto_..._text3 units alongside auto_..._text;
     both get source files and appear in file_ranges."""

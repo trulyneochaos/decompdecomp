@@ -954,26 +954,62 @@ def _source_name(module: str | None, section: str, start: int) -> str:
     return f"auto/{file}" if module is None else f"auto/{module}/{file}"
 
 
+def _symbol_addresses(root: Path, game_id: str, module: str | None) -> dict[str, list[tuple[str, int]]]:
+    """{name: [(section, address)]} of the program's symbols.txt, or a module's (its addresses are section offsets)."""
+    config = root / "config" / game_id
+    out: dict[str, list[tuple[str, int]]] = {}
+    for sym in sdklib.symbols(config / "symbols.txt" if module is None else config / "rels" / module / "symbols.txt"):
+        out.setdefault(sym.name, []).append((sym.section, sym.addr))
+    return out
+
+
+def _unit_start(elf, symbol: str, section: str, addresses: dict[str, list[tuple[str, int]]]) -> int | None:
+    """Where a unit dtk named after its first symbol (auto_fn_8004AF50_text) starts: that symbol's address, less its
+    offset in the unit's object. None when symbols.txt doesn't have it."""
+    found = addresses.get(symbol) or []
+    at = [a for s, a in found if s == section] or ([found[0][1]] if len(found) == 1 else [])
+    if not at:
+        return None
+    offset = 0
+    symtab = elf.get_section_by_name(".symtab")
+    if symtab is not None:
+        offset = next((s["st_value"] for s in symtab.iter_symbols() if s.name == symbol), 0)
+    return at[0] - offset
+
+
 def _code_units(root: Path, game_id: str) -> list[tuple[str | None, int, int, str]]:
     """(module or None for the program, start, end, section) of the code regions dtk split out automatically (not
-    .init: hand-written start-up). A module's addresses are offsets in its section, as its splits.txt has them."""
+    .init: hand-written start-up). A module's addresses are offsets in its section, as its splits.txt has them. dtk
+    names a unit after its address (auto_05_80100000_text), or after its first symbol where it starts at one
+    (auto_fn_8004AF50_text, auto_OSInit_text): a Wii game had 9,811 of those to 2,177 of the others, and they got
+    no source file (most of its functions had nowhere to be written)."""
     from elftools.elf.elffile import ELFFile
 
     cfg = json.loads((root / "build" / game_id / "config.json").read_text(encoding="utf-8"))
     out = []
+    addresses: dict[str | None, dict[str, list[tuple[str, int]]]] = {}
     for module, units in [(None, cfg.get("units") or []),
                           *[(m.get("name"), m.get("units") or []) for m in (cfg.get("modules") or [])]]:
         for unit in units:
-            m = re.match(r"auto_\d+_([0-9A-F]{8})_(\w+)$", unit.get("name", ""))
-            if not m or not re.fullmatch(r"text\d*", m.group(2)):
+            m = re.match(r"auto_(?:\d+_([0-9A-F]{8})|(.+))_(text\d*)$", unit.get("name", ""))
+            if not m:
                 continue
-            sec_name = f".{m.group(2)}"
+            sec_name = f".{m.group(3)}"
             with open(root / unit["object"], "rb") as f:
-                sec = ELFFile(f).get_section_by_name(sec_name)
+                elf = ELFFile(f)
+                sec = elf.get_section_by_name(sec_name)
                 size = sec["sh_size"] if sec is not None else 0
-            if size:
-                start_ = int(m.group(1), 16)
-                out.append((module, start_, start_ + size, sec_name))
+                if not size:
+                    continue
+                if m.group(1):
+                    start_ = int(m.group(1), 16)
+                else:
+                    if module not in addresses:
+                        addresses[module] = _symbol_addresses(root, game_id, module)
+                    start_ = _unit_start(elf, m.group(2), sec_name, addresses[module])
+                    if start_ is None:
+                        continue
+            out.append((module, start_, start_ + size, sec_name))
     return sorted(out, key=lambda u: (u[0] or "", u[1]))
 
 
