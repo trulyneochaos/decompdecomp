@@ -157,6 +157,19 @@ def test_the_last_match_of_a_file_links_it_into_the_game(fork):
     assert net.forks.get(slug)[2]["measures"]["complete_code_percent"] == 100
 
 
+def test_a_link_commits_the_files_c_with_it(fork):
+    """A link that committed configure.py alone left a Wii game's CI (which builds what's committed) linking two
+    files whose C was never committed: empty files, and a function undefined. The linked files' C goes with it."""
+    net, slug, agent, fp = fork
+    net.compile_and_diff(agent, "sub", SUB, slug)
+    path = fp.root / "src" / "math.c"
+    path.write_text(path.read_text() + "/* checked */\n")  # C the match didn't commit (it still matches)
+    assert fp.git("status", "--short", "src/math.c")[1].strip()
+    assert "1 finished file linked into the game" in _check_again(net, slug)
+    assert fp.git("status", "--short", "src/math.c", "configure.py")[1].strip() == ""
+    assert "/* checked */" in fp.git("show", "HEAD:src/math.c")[1]
+
+
 def test_a_linked_file_must_keep_building_the_same_game(fork):
     net, slug, agent, fp = fork
     net.compile_and_diff(agent, "sub", SUB, slug)

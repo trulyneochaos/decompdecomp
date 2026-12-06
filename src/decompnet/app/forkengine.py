@@ -1367,8 +1367,11 @@ class ForkEngine:
                 return {"linked": [], "failed": failed}
             names = ", ".join(Path(s).name for s in linked[:6]) + (f" and {len(linked) - 6} more" if len(linked) > 6 else "")
             who = f"\n\nLinked by decompdecomp after {agent.name}'s match." if agent else "\n\nLinked by decompdecomp."
-            self._commit(proj, fp, "configure.py", f"Link {names}\n\nEvery function and all data match, and the game "
-                                                   f"still builds byte for byte from the C.{who}")
+            # the files' C too: the game was checked with it, and a build from git (a project's CI) links only what's
+            # committed (a link holding configure.py alone left a Wii game's CI linking two empty files)
+            self._commit_paths(proj, fp, ["configure.py", *linked],
+                               f"Link {names}\n\nEvery function and all data match, and the game still builds byte "
+                               f"for byte from the C.{who}")
             with self.net.store.tx() as db:
                 for src in linked:
                     self.net._event(db, proj["id"], agent.id if agent else None, "link", src)
