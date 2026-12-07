@@ -698,6 +698,16 @@ holds every build known, so no game has needed one of its own yet. When one does
 compilers folder of the user's beside the archive's (dtk-template's configure.py reads one), and the console lists
 its versions (`Console.kit_compilers`), as Windows PC does for Visual C++ through `--own`.
 
+### Paired-single functions drafted as CodeWarrior assembly
+
+GameCube and Wii vector and matrix math was written in paired-single assembly (`ps_*`, `psq_l`/`psq_st`
+through a pointer), which no C makes: a Wii game had 463 such functions open after 2,035 attempts in C. The brief
+says so now (`arch/ppc.py`'s `asm_note`) and guide("paired-singles") shows how to write them (an `asm` function or
+an inline `asm { }` helper under `#ifdef __MWERKS__`, plain C under `#else` for ports). Next: an exact draft for
+the frameless ones without calls, the `asm` body from dtk's assembly (small data as `sym(r2)`, branch targets
+declared, labels kept) with a C version beside it, checked word for word before it's offered; a fork of
+decompdecomp writes set-aside functions this way (Puyodead1/decompdecomp#42, `consoles/gc_wii/asmfn.py`).
+
 ### Source files named from the game's asserts, everywhere
 
 A GameCube or Wii import names the main program's source files after the game's own: CodeWarrior's `__FILE__` is a

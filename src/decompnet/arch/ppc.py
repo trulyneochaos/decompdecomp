@@ -115,6 +115,34 @@ def _uses(w: int) -> tuple[list[int], list[int]] | None:
     return None  # branches (b, bc), sc, a zero word, data...: the end of the block
 
 
+_PS_SAVE = re.compile(r"^psq_(?:l|st)\s+f\d+,\s*-?(?:0x)?[0-9a-fA-F]+\(r1\)")
+
+
+def asm_note(asm: list[str]) -> str | None:
+    """What the brief says about a function's paired-single instructions (its target assembly, one instruction a
+    line), or None when it has none. psq_l/psq_st at r1 are CodeWarrior's own saves of f14-f31 in the prologue and
+    epilogue: plain C. Any other ps_*/psq_* was written in assembly (no C or intrinsic makes it): agents had spent
+    thousands of attempts in C on a Wii game's vector math."""
+    saves = math = 0
+    for line in asm:
+        text = re.sub(r"^\s*(?:[0-9a-fA-F]+:\s*)?", "", line).strip()
+        if not text.startswith(("ps_", "psq_")):
+            continue
+        if _PS_SAVE.match(text):
+            saves += 1
+        else:
+            math += 1
+    if math:
+        return ("Paired singles: this function's ps_*/psq_* instructions were written in assembly; no C, flag or "
+                "intrinsic makes CodeWarrior emit them. Write it as a CodeWarrior asm function (nofralloc, the target's "
+                "instructions) or an inline asm { } helper, inside #ifdef __MWERKS__ with the same math in plain C under "
+                "#else: guide(\"paired-singles\").")
+    if saves:
+        return ("Paired singles: the psq_st/psq_l at r1 are CodeWarrior's own saves of callee-saved float registers. "
+                "Write plain C; they follow how many floats live across calls.")
+    return None
+
+
 def asm_reason(code: bytes, big_endian: bool = True, **_facts) -> str | None:
     """Why this PowerPC function (its big-endian code, from the entry) can't come from a compiler, or None. (No
     console fact changes it.)"""

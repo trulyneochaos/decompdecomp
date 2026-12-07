@@ -38,6 +38,15 @@ Respellings to try before anything odd (plausible code a developer wrote, in thi
 - Not these: `volatile`, empty `asm`, `do {} while (0)`, pointless temporaries or casts that only push the
   score: they are fake matches, and the project would reject them.
 
+Paired singles (GameCube, Wii: `psq_l`, `psq_st`, `ps_*`)
+- `psq_st`/`psq_l` at `r1` next to `stfd`/`lfd` in the prologue and epilogue are CodeWarrior's own saves of
+  f14-f31: write plain C, nothing special.
+- Any other `ps_*` (`ps_add`, `ps_madd`, `ps_muls0`, `ps_merge10`, ...), or `psq_l`/`psq_st` through a pointer,
+  was written in assembly: no C, flag or intrinsic makes it, so don't spend attempts on C. Write it as a
+  CodeWarrior `asm` function (`nofralloc`, the target's instructions) or an inline helper with an `asm { }`
+  block, inside `#ifdef __MWERKS__`, with the same math in plain C under `#else` so the game can be ported.
+  guide("paired-singles") has the syntax and examples.
+
 Code shape
 - `if`/`else` keeps source order: the fall-through block is the first branch you wrote.
 - Ternaries can compile differently from the equivalent `if`/`else`; try both.

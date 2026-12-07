@@ -51,6 +51,9 @@ class Arch:
     # whether this code's last instruction has a delay slot, so the next word belongs to the function (MIPS):
     # (code, big_endian) -> bool. Architectures without delay slots leave it None.
     ends_in_delay_branch: Callable[[bytes, bool], bool] | None = None
+    # a note for the brief about the target's instructions (its assembly, one instruction a line) -> text or None
+    # (PowerPC: paired singles, written in assembly or CodeWarrior's own register saves)
+    asm_note: Callable[[list[str]], str | None] | None = None
 
 
 ARCHES = [
@@ -60,7 +63,8 @@ ARCHES = [
          ends_in_delay_branch=mips.ends_in_delay_branch),
     # (GameCube, Wii: project mode, where a console reads its program for classes and structs: consoles/gc_wii/)
     Arch("ppc", "PowerPC", ppc.CAPSTONE, ppc.RELOC_MASKS, ppc.asm_reason, features=frozenset({CLASSES, STRUCTS}),
-         field_accesses=ppc_fields.read_facts, method_draft=ppc.method_draft, is_padding=ppc.is_padding),
+         field_accesses=ppc_fields.read_facts, method_draft=ppc.method_draft, is_padding=ppc.is_padding,
+         asm_note=ppc.asm_note),
     Arch("ppc64", "PowerPC64", ppc64.CAPSTONE, ppc64.RELOC_MASKS, ppc64.asm_reason, features=frozenset({BOUNDARIES}), is_padding=ppc.is_padding),
     Arch("x86", "x86", x86.CAPSTONE, x86.RELOC_MASKS, features=frozenset({CLASSES, STRUCTS}),
          field_accesses=x86_fields.read_facts, float_operands=x86.float_operands, method_draft=x86.method_draft, is_padding=x86.is_padding),
