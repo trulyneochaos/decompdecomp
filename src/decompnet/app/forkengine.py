@@ -2717,6 +2717,9 @@ class ForkEngine:
             if len(asm) > 500:
                 asm = asm[:500] + [f"... ({len(asm) - 500} more instructions)"]
             lines += [f"current state: {pct}", "", "### Target assembly", "```asm", *asm, "```"]
+            noted = arch.get(consoles.get(cfg.get("platform")).arch).asm_note
+            if noted and (said := noted(asm)):
+                lines += ["", said]
             if cfg.get("origin") == "scratch":
                 lines += self._data_used(proj, d.refs)
             if d.literals:
