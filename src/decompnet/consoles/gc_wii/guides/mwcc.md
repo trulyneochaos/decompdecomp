@@ -38,14 +38,18 @@ Respellings to try before anything odd (plausible code a developer wrote, in thi
 - Not these: `volatile`, empty `asm`, `do {} while (0)`, pointless temporaries or casts that only push the
   score: they are fake matches, and the project would reject them.
 
-Paired singles (GameCube, Wii: `psq_l`, `psq_st`, `ps_*`)
-- `psq_st`/`psq_l` at `r1` next to `stfd`/`lfd` in the prologue and epilogue are CodeWarrior's own saves of
-  f14-f31: write plain C, nothing special.
-- Any other `ps_*` (`ps_add`, `ps_madd`, `ps_muls0`, `ps_merge10`, ...), or `psq_l`/`psq_st` through a pointer,
-  was written in assembly: no C, flag or intrinsic makes it, so don't spend attempts on C. Write it as a
-  CodeWarrior `asm` function (`nofralloc`, the target's instructions) or an inline helper with an `asm { }`
-  block, inside `#ifdef __MWERKS__`, with the same math in plain C under `#else` so the game can be ported.
-  guide("paired-singles") has the syntax and examples.
+Paired singles (GameCube, Wii: `psq_l`, `psq_st`, `ps_*`): three kinds, guide("paired-singles") has the details
+- `psq_st`/`psq_l` at `r1` next to `stfd`/`lfd` in the prologue and epilogue: CodeWarrior's own saves of
+  f14-f31. Plain C.
+- `ps_add`/`ps_sub`/`ps_mul`/`ps_div` with `psq_lx` (or `psq_l` at a nonzero offset): C on CodeWarrior's pair
+  type, `typedef __vec2x32float__ f32x2;` with ordinary operators.
+- Anything else (`ps_madd`, `ps_muls0`, `ps_sum0`, `ps_merge10`, `psq_l` at offset 0 ...): written in assembly;
+  no C makes it. A frameless leaf: a CodeWarrior `asm` function (`nofralloc`). A function the compiler built:
+  C with an inline `asm { }` helper for the paired-single part (never the whole compiled function as `asm`).
+  `__psq_l`, `__ps_add` and the like are not intrinsics (they become calls); `__fsel`, `__frsqrte`, `__fres`,
+  `__fabs` are.
+- Every `asm` and `__vec2x32float__` goes inside `#ifdef __MWERKS__`, with the same math in plain C under `#else`,
+  so the game can be ported.
 
 Code shape
 - `if`/`else` keeps source order: the fall-through block is the first branch you wrote.

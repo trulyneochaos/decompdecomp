@@ -116,27 +116,40 @@ def _uses(w: int) -> tuple[list[int], list[int]] | None:
 
 
 _PS_SAVE = re.compile(r"^psq_(?:l|st)\s+f\d+,\s*-?(?:0x)?[0-9a-fA-F]+\(r1\)")
+_PS_ZERO = re.compile(r"^psq_(?:l|st)\s+f\d+,\s*(?:0x)?0\(r(?:[02-9]|[12]\d|3[01])\)")
+# what plain operators on CodeWarrior's __vec2x32float__ compile to (+, -, *, /; a float times a pair splats it)
+_PS_FROM_C = {"ps_add", "ps_sub", "ps_mul", "ps_div", "ps_merge00", "psq_l", "psq_st", "psq_lx", "psq_stx"}
 
 
 def asm_note(asm: list[str]) -> str | None:
     """What the brief says about a function's paired-single instructions (its target assembly, one instruction a
-    line), or None when it has none. psq_l/psq_st at r1 are CodeWarrior's own saves of f14-f31 in the prologue and
-    epilogue: plain C. Any other ps_*/psq_* was written in assembly (no C or intrinsic makes it): agents had spent
-    thousands of attempts in C on a Wii game's vector math."""
-    saves = math = 0
+    line), or None when it has none. Three kinds, checked with CodeWarrior Wii 1.0 (guide "paired-singles"):
+    psq_l/psq_st at r1 are its own saves of f14-f31 (plain C); ps_add/sub/mul/div and loads at a nonzero offset or
+    indexed come from C on its __vec2x32float__ type; anything else (ps_madd, ps_muls0, ps_sum0, ps_merge10, a
+    psq_l at offset 0 ...) was written in assembly. A Wii game's agents had spent thousands of attempts in C on the
+    last kind."""
+    saves = from_c = by_hand = 0
     for line in asm:
         text = re.sub(r"^\s*(?:[0-9a-fA-F]+:\s*)?", "", line).strip()
-        if not text.startswith(("ps_", "psq_")):
+        op = text.split(None, 1)[0] if text else ""
+        if not op.startswith(("ps_", "psq_")):
             continue
         if _PS_SAVE.match(text):
             saves += 1
+        elif op in _PS_FROM_C and not _PS_ZERO.match(text):
+            from_c += 1
         else:
-            math += 1
-    if math:
-        return ("Paired singles: this function's ps_*/psq_* instructions were written in assembly; no C, flag or "
-                "intrinsic makes CodeWarrior emit them. Write it as a CodeWarrior asm function (nofralloc, the target's "
-                "instructions) or an inline asm { } helper, inside #ifdef __MWERKS__ with the same math in plain C under "
-                "#else: guide(\"paired-singles\").")
+            by_hand += 1
+    if by_hand:
+        return ("Paired singles: this function has paired-single instructions no C makes (only assembly writes "
+                "ps_madd, ps_muls0, ps_sum0, ps_merge10, psq_l at offset 0 ...). If it's a frameless leaf, write it "
+                "as a CodeWarrior asm function (nofralloc, the target's instructions); if the compiler built it "
+                "(a frame, calls), write C with an inline asm { } helper for the paired-single part. Either way "
+                "inside #ifdef __MWERKS__ with the same math in plain C under #else: guide(\"paired-singles\").")
+    if from_c:
+        return ("Paired singles: these come from C on CodeWarrior's pair type (typedef __vec2x32float__ f32x2; "
+                "+ - * / on it give ps_add/ps_sub/ps_mul/ps_div; offset 0 loads as psq_lx): write C, with a "
+                "two-float #else for ports. guide(\"paired-singles\").")
     if saves:
         return ("Paired singles: the psq_st/psq_l at r1 are CodeWarrior's own saves of callee-saved float registers. "
                 "Write plain C; they follow how many floats live across calls.")
